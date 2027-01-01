@@ -26,8 +26,8 @@
     view: 'pos', // pos | tables | orders | menu | reports | settings
     categoryId: 'all',
     search: '',
-    orderType: 'TAKEAWAY', // TAKEAWAY | DINE_IN | DELIVERY
-    activeTableId: null,
+    orderType: 'DINE_IN', // DINE_IN (default) | TAKEAWAY | DELIVERY
+    activeTableId: 't1',
     cart: { items: [], discountType: 'none', discountValue: 0, note: '' },
     mobileCartOpen: false,
     // Active modals
@@ -811,10 +811,11 @@
       receivedCash: ck.receivedCash
     });
 
-    // Clear active cart
+    // Clear active cart (stay on DINE_IN by default for pay-after dine-in cafes)
     if (ui.orderType === 'DINE_IN') {
-      ui.activeTableId = null;
-      ui.orderType = 'TAKEAWAY';
+      const nextFree = state.tables.find((t) => !state.tableCarts[t.id]) || state.tables[0];
+      ui.activeTableId = nextFree ? nextFree.id : null;
+      ui.orderType = 'DINE_IN';
     } else {
       ui.cart = { items: [], discountType: 'none', discountValue: 0, note: '' };
     }
