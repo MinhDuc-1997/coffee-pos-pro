@@ -138,17 +138,20 @@
       modifierPrice: modPrice,
       unitPrice: product.price + modPrice,
       qty: Math.max(1, qty || 1),
+      sentQty: 0,
       modifiers: modifiers || [],
       note: (note || '').trim()
     };
 
     if (typeof editIndex === 'number' && editIndex >= 0 && editIndex < cart.items.length) {
+      newItem.sentQty = Math.min(cart.items[editIndex].sentQty || 0, newItem.qty);
       cart.items[editIndex] = newItem;
     } else {
       const existing = cart.items.find((x) => x.sig === sig);
       if (existing) existing.qty += newItem.qty;
       else cart.items.push(newItem);
     }
+    if (cart.provisionalPrintedAt) delete cart.provisionalPrintedAt;
 
     persistIfTable();
     renderAll();
@@ -325,8 +328,19 @@
           <span>Chạm vào món bên trái để lên đơn.<br>Bấm dấu <b>+</b> trên món để thêm nhanh 1 chạm!</span>
         </div>`;
     } else {
+      const anySent = cart.items.some((x) => (x.sentQty || 0) > 0);
       listEl.innerHTML = cart.items.map((it, idx) => {
         const lineTotal = it.unitPrice * it.qty;
+        const sent = it.sentQty || 0;
+        const pending = Math.max(0, it.qty - sent);
+        let barStatusHtml = '';
+        if (sent >= it.qty && sent > 0) {
+          barStatusHtml = `<span class="mod-chip sent-chip">✓ Đã báo bar</span>`;
+        } else if (sent > 0 && pending > 0) {
+          barStatusHtml = `<span class="mod-chip new-chip">+${pending} mới chưa báo bar</span>`;
+        } else if (anySent) {
+          barStatusHtml = `<span class="mod-chip new-chip">Chưa báo bar</span>`;
+        }
         const modHtml = (it.modifiers || []).map((m) => `<span class="mod-chip">${esc(m.shortLabel || m.name)}${m.price > 0 ? ' +' + (m.price / 1000) + 'k' : ''}</span>`).join('');
         const noteHtml = it.note ? `<span class="mod-chip note-chip">📝 ${esc(it.note)}</span>` : '';
         return `
@@ -335,7 +349,7 @@
               <span class="ci-name" data-edit="${idx}" title="Chạm để sửa tùy chọn">${esc(it.name)}</span>
               <span class="ci-total">${Store.formatVnd(lineTotal)}</span>
             </div>
-            ${modHtml || noteHtml ? `<div class="ci-mods">${modHtml}${noteHtml}</div>` : ''}
+            ${modHtml || noteHtml || barStatusHtml ? `<div class="ci-mods">${barStatusHtml}${modHtml}${noteHtml}</div>` : ''}
             <div class="ci-bottom">
               <span class="ci-unit">${Store.formatVnd(it.unitPrice)} / ly</span>
               <div class="qty-stepper">
@@ -358,6 +372,7 @@
       listEl.querySelectorAll('[data-inc]').forEach((el) => {
         el.onclick = () => {
           cart.items[Number(el.dataset.inc)].qty += 1;
+          if (cart.provisionalPrintedAt) delete cart.provisionalPrintedAt;
           persistIfTable();
           renderAll();
         };
@@ -366,7 +381,13 @@
         el.onclick = () => {
           const idx = Number(el.dataset.dec);
           if (cart.items[idx].qty <= 1) cart.items.splice(idx, 1);
-          else cart.items[idx].qty -= 1;
+          else {
+            cart.items[idx].qty -= 1;
+            if ((cart.items[idx].sentQty || 0) > cart.items[idx].qty) {
+              cart.items[idx].sentQty = cart.items[idx].qty;
+            }
+          }
+          if (cart.provisionalPrintedAt) delete cart.provisionalPrintedAt;
           persistIfTable();
           renderAll();
         };
@@ -396,18 +417,28 @@
 
     $('sum-grand').textContent = Store.formatVnd(totals.total);
 
-    // Secondary CTA (Send to Bar for Dine-in, Park for Takeaway)
-    const secBtn = $('btn-cart-secondary');
+    // Pay-After Action Buttons (In báo pha chế + In tạm tính + Thanh toán)
+    const barBtn = $('btn-print-bar');
+    const provBtn = $('btn-print-provisional');
     const payBtn = $('btn-cart-pay');
     const hasItems = cart.items.length > 0;
-    secBtn.disabled = !hasItems;
+    const unsentCups = cart.items.reduce((s, it) => s + Math.max(0, it.qty - (it.sentQty || 0)), 0);
+
+    barBtn.disabled = !hasItems;
+    provBtn.disabled = !hasItems;
     payBtn.disabled = !hasItems;
 
-    if (ui.orderType === 'DINE_IN') {
-      secBtn.innerHTML = '🔔 Báo pha chế';
+    if (!hasItems) {
+      barBtn.innerHTML = '🔔 In báo pha chế';
+    } else if (unsentCups > 0 && cart.items.some((x) => (x.sentQty || 0) > 0)) {
+      barBtn.innerHTML = `🔔 Báo thêm (${unsentCups})`;
+    } else if (unsentCups === 0) {
+      barBtn.innerHTML = '🔔 In lại pha chế';
     } else {
-      secBtn.innerHTML = '⏸ Tạm lưu';
+      barBtn.innerHTML = `🔔 In báo pha chế (${unsentCups})`;
     }
+
+    provBtn.innerHTML = cart.provisionalPrintedAt ? '🧾 In lại tạm tính' : '🧾 In tạm tính';
     payBtn.innerHTML = hasItems ? `💳 Thanh toán • ${Store.formatVnd(totals.total)}` : '💳 Thanh toán';
 
     // Mobile sticky cart bar
@@ -718,13 +749,16 @@
             ${tables.map((t) => {
               const tc = state.tableCarts[t.id];
               const busy = tc && tc.items && tc.items.length > 0;
+              const isBilling = busy && Boolean(tc.provisionalPrintedAt);
               const totals = busy ? Store.computeTotals(tc.items, tc.discountType, tc.discountValue, state.settings.vatPercent) : null;
               const mins = busy && tc.openedAt ? Math.max(1, Math.round((Date.now() - tc.openedAt) / 60000)) : 0;
+              const statusClass = !busy ? 'free' : (isBilling ? 'billing' : 'busy');
+              const statusText = !busy ? 'Trống' : (isBilling ? 'Chờ thanh toán' : 'Có khách');
               return `
-                <div class="table-card ${busy ? 'occupied' : ''}" data-tid="${t.id}">
+                <div class="table-card ${busy ? (isBilling ? 'billing' : 'occupied') : ''}" data-tid="${t.id}">
                   <div class="table-card-top">
                     <span class="table-name">${esc(t.name)}</span>
-                    <span class="table-status ${busy ? 'busy' : 'free'}">${busy ? 'Có khách' : 'Trống'}</span>
+                    <span class="table-status ${statusClass}">${statusText}</span>
                   </div>
                   ${busy ? `
                     <div class="table-meta">${totals.cupCount} món • Ngồi ${mins} phút</div>
@@ -1121,23 +1155,30 @@
       renderAll();
     };
 
-    // Print provisional bill
-    $('btn-cart-provisional').onclick = () => {
+    // Park / Hold order button (in cart header)
+    $('btn-cart-park').onclick = () => {
+      const state = Store.getState();
       const cart = getCurrentCart();
       if (!cart.items.length) return;
-      const state = Store.getState();
-      const totals = Store.computeTotals(cart.items, cart.discountType, cart.discountValue, state.settings.vatPercent);
-      Printer.printOrderReceipt({
-        displayNo: 'TẠM TÍNH',
-        transferCode: 'TAMTINH',
+      if (ui.orderType === 'DINE_IN') {
+        Store.saveState();
+        toast(`Đơn ${getActiveTableName()} đã tự động lưu trên sơ đồ bàn!`, 'success');
+        return;
+      }
+      state.parkedOrders.unshift({
+        id: Store.uuid(),
+        label: `Đơn tạm #${state.parkedOrders.length + 1}`,
         orderType: ui.orderType,
-        tableName: getActiveTableName(),
-        cashierName: state.settings.cashierName,
         items: cart.items,
-        ...totals,
-        vatPercent: state.settings.vatPercent,
+        discountType: cart.discountType,
+        discountValue: cart.discountValue,
         createdAt: Date.now()
-      }, state.settings, { provisional: true });
+      });
+      ui.cart = { items: [], discountType: 'none', discountValue: 0, note: '' };
+      Store.saveState();
+      syncCustomerDisplayCart();
+      renderAll();
+      toast('Đã tạm giữ đơn hàng', 'success');
     };
 
     // Discount button
@@ -1168,39 +1209,82 @@
       renderAll();
     };
 
-    // Secondary Cart Button (Park Order or Send to Bar)
-    $('btn-cart-secondary').onclick = () => {
+    // Prominent Pay-After Button 1: In Bill Báo Pha Chế (Bar)
+    $('btn-print-bar').onclick = () => {
       const state = Store.getState();
       const cart = getCurrentCart();
       if (!cart.items.length) return;
-      if (ui.orderType === 'DINE_IN') {
-        const totals = Store.computeTotals(cart.items, cart.discountType, cart.discountValue, state.settings.vatPercent);
-        Store.saveState();
-        toast(`Đã lưu đơn ${getActiveTableName()} & gửi phiếu pha chế!`, 'success');
-        Printer.printBarTicket({
-          displayNo: getActiveTableName() || 'TẠI BÀN',
-          orderType: 'DINE_IN',
-          tableName: getActiveTableName(),
-          items: cart.items,
-          cupCount: totals.cupCount,
-          createdAt: Date.now()
-        }, state.settings);
-      } else {
-        state.parkedOrders.unshift({
-          id: Store.uuid(),
-          label: `Đơn tạm #${state.parkedOrders.length + 1}`,
-          orderType: ui.orderType,
-          items: cart.items,
-          discountType: cart.discountType,
-          discountValue: cart.discountValue,
-          createdAt: Date.now()
-        });
-        ui.cart = { items: [], discountType: 'none', discountValue: 0, note: '' };
-        Store.saveState();
-        syncCustomerDisplayCart();
-        renderAll();
-        toast('Đã tạm giữ đơn hàng', 'success');
+
+      const hadSentBefore = cart.items.some((it) => (it.sentQty || 0) > 0);
+      const unsentItems = [];
+      for (const it of cart.items) {
+        const diff = Math.max(0, it.qty - (it.sentQty || 0));
+        if (diff > 0) {
+          unsentItems.push({ ...it, qty: diff });
+        }
       }
+
+      const itemsToPrint = unsentItems.length > 0 ? unsentItems : cart.items;
+      const isAddon = hadSentBefore && unsentItems.length > 0;
+      const isReprint = hadSentBefore && unsentItems.length === 0;
+      const cupCount = itemsToPrint.reduce((s, it) => s + it.qty, 0);
+
+      for (const it of cart.items) {
+        it.sentQty = it.qty;
+      }
+      persistIfTable();
+      renderAll();
+
+      const labelNo = ui.orderType === 'DINE_IN'
+        ? (getActiveTableName() || 'TẠI BÀN')
+        : (ui.orderType === 'DELIVERY' ? 'GIAO HÀNG' : 'MANG ĐI');
+
+      toast(
+        isAddon
+          ? `Đã in phiếu báo pha chế thêm (${cupCount} ly mới)!`
+          : (isReprint ? `Đang in lại phiếu báo pha chế (${cupCount} ly)` : `Đã in phiếu báo quầy pha chế (${cupCount} ly)!`),
+        'success'
+      );
+
+      Printer.printBarTicket({
+        displayNo: labelNo,
+        orderType: ui.orderType,
+        tableName: getActiveTableName(),
+        cashierName: state.settings.cashierName,
+        items: itemsToPrint,
+        cupCount,
+        createdAt: Date.now()
+      }, state.settings, { isAddon, isReprint });
+    };
+
+    // Prominent Pay-After Button 2: In Phiếu Tạm Tính (with VietQR, marks table Chờ thanh toán)
+    $('btn-print-provisional').onclick = () => {
+      const state = Store.getState();
+      const cart = getCurrentCart();
+      if (!cart.items.length) return;
+      const totals = Store.computeTotals(cart.items, cart.discountType, cart.discountValue, state.settings.vatPercent);
+      cart.provisionalPrintedAt = Date.now();
+      persistIfTable();
+      renderAll();
+
+      const tableName = getActiveTableName();
+      const transferRef = tableName
+        ? ('TT' + stripAccent(tableName).replace(/[^a-z0-9]/g, '').toUpperCase().slice(0, 12))
+        : 'TAMTINH';
+
+      toast(tableName ? `Đã in tạm tính ${tableName} (Chờ thanh toán)` : 'Đã in phiếu tạm tính kèm VietQR', 'success');
+
+      Printer.printOrderReceipt({
+        displayNo: tableName ? `TẠM TÍNH • ${tableName}` : 'TẠM TÍNH',
+        transferCode: transferRef,
+        orderType: ui.orderType,
+        tableName,
+        cashierName: state.settings.cashierName,
+        items: cart.items,
+        ...totals,
+        vatPercent: state.settings.vatPercent,
+        createdAt: Date.now()
+      }, state.settings, { provisional: true });
     };
 
     // Pay button

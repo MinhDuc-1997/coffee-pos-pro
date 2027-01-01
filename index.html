@@ -81,7 +81,7 @@
               <div class="cart-context-bar">
                 <span class="table-selector-chip neutral" id="cart-table-chip">🛍️ Khách Mang Đi</span>
                 <div class="cart-header-actions">
-                  <button class="icon-action-btn" id="btn-cart-provisional" title="In phiếu tạm tính có VietQR">🖨 Tạm tính</button>
+                  <button class="icon-action-btn" id="btn-cart-park" title="Tạm giữ đơn để phục vụ khách sau">⏸ Tạm lưu</button>
                   <button class="icon-action-btn danger" id="btn-cart-clear" title="Xóa giỏ hiện tại">🗑 Xóa</button>
                 </div>
               </div>
@@ -113,9 +113,12 @@
                 </div>
               </div>
 
-              <div class="cart-cta-row">
-                <button class="btn btn-warning" id="btn-cart-secondary" disabled>⏸ Tạm lưu</button>
-                <button class="btn btn-primary" id="btn-cart-pay" disabled>💳 Thanh toán</button>
+              <div class="cart-cta-stack">
+                <div class="cart-secondary-row">
+                  <button class="btn btn-warning btn-action-sub" id="btn-print-bar" disabled title="In phiếu báo món xuống quầy pha chế (chỉ in món mới gọi thêm)">🔔 In báo pha chế</button>
+                  <button class="btn btn-provisional btn-action-sub" id="btn-print-provisional" disabled title="In phiếu tạm tính có sẵn mã VietQR cho khách kiểm tra & thanh toán sau">🧾 In tạm tính</button>
+                </div>
+                <button class="btn btn-primary" id="btn-cart-pay" style="width:100%" disabled>💳 Thanh toán</button>
               </div>
             </div>
           </aside>

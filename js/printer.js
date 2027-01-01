@@ -107,8 +107,12 @@
       </div>`;
   }
 
-  function buildBarTicketHtml(order, settings) {
+  function buildBarTicketHtml(order, settings, options) {
+    const opts = options || {};
     const widthClass = settings.paperWidth === '58mm' ? 'paper-58' : 'paper-80';
+    const title = opts.isAddon
+      ? 'BÁO PHA CHẾ (GỌI THÊM)'
+      : (opts.isReprint ? 'BÁO PHA CHẾ (IN LẠI)' : 'PHIẾU BÁO PHA CHẾ (BAR)');
     const itemsHtml = order.items.map((it) => {
       const modText = (it.modifiers || []).map((m) => m.shortLabel || m.name).join(' • ');
       return `
@@ -121,13 +125,13 @@
 
     return `
       <div class="receipt-doc ${widthClass}">
-        <div class="rc-center rc-title">PHIẾU PHA CHẾ (BAR)</div>
+        <div class="rc-center rc-title">${title}</div>
         <div class="rc-center rc-order-no">${escHtml(order.displayNo)} • ${escHtml(orderTypeLabel(order.orderType, order.tableName))}</div>
-        <div class="rc-center rc-small">${formatTime(order.createdAt)}</div>
+        <div class="rc-center rc-small">${formatTime(order.createdAt)} • TN: ${escHtml(order.cashierName || settings.cashierName || '')}</div>
         <div class="rc-dash"></div>
         ${itemsHtml}
         <div class="rc-dash"></div>
-        <div class="rc-center rc-small">Tổng số ly/món: ${order.cupCount}</div>
+        <div class="rc-center rc-small">Tổng số ly phiếu này: ${order.cupCount}</div>
       </div>`;
   }
 
@@ -262,12 +266,39 @@
     triggerBrowserPrint(html, settings.paperWidth === '58mm' ? '58mm' : '80mm');
   }
 
-  function printBarTicket(order, settings) {
+  function buildBarRawTextForRawBt(order, settings, options) {
+    const opts = options || {};
+    const width = settings.paperWidth === '58mm' ? 32 : 46;
+    const line = '-'.repeat(width);
+    const title = opts.isAddon ? 'BAO PHA CHE (GOI THEM)' : (opts.isReprint ? 'BAO PHA CHE (IN LAI)' : 'PHIEU BAO PHA CHE (BAR)');
+    const rows = [
+      title,
+      `${order.displayNo} - ${orderTypeLabel(order.orderType, order.tableName)}`,
+      `Gio: ${formatTime(order.createdAt)}`,
+      line
+    ];
+    for (const it of order.items) {
+      rows.push(`[ ${it.qty} ] ${it.name}`);
+      const modText = (it.modifiers || []).map((m) => m.shortLabel || m.name).join(' | ');
+      if (modText) rows.push(`   -> ${modText}`);
+      if (it.note) rows.push(`   * ${it.note}`);
+    }
+    rows.push(line);
+    rows.push(`Tong so ly: ${order.cupCount}`);
+    rows.push('\n\n\n');
+    return rows.join('\n');
+  }
+
+  function printBarTicket(order, settings, options) {
     if (global.AndroidPOS && typeof global.AndroidPOS.printBarTicketJson === 'function') {
-      global.AndroidPOS.printBarTicketJson(JSON.stringify({ order, settings }));
+      global.AndroidPOS.printBarTicketJson(JSON.stringify({ order, settings, options: options || {} }));
       return;
     }
-    const html = buildBarTicketHtml(order, settings);
+    if (settings.printMode === 'rawbt' && !(options && options.forceBrowser)) {
+      printViaRawBt(buildBarRawTextForRawBt(order, settings, options));
+      return;
+    }
+    const html = buildBarTicketHtml(order, settings, options);
     triggerBrowserPrint(html, settings.paperWidth === '58mm' ? '58mm' : '80mm');
   }
 

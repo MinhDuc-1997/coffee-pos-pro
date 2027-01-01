@@ -576,6 +576,14 @@ input, textarea, select, button {
   background: var(--warning-soft);
   color: #C2410C;
 }
+.mod-chip.sent-chip {
+  background: var(--success-soft);
+  color: #047857;
+}
+.mod-chip.new-chip {
+  background: #FEF3C7;
+  color: #B45309;
+}
 
 .ci-bottom {
   display: flex;
@@ -656,10 +664,29 @@ input, textarea, select, button {
   cursor: pointer;
 }
 
-.cart-cta-row {
-  display: grid;
-  grid-template-columns: 1fr 1.65fr;
+.cart-cta-stack {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+.cart-secondary-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.btn-action-sub {
+  height: 46px;
+  font-size: 13.5px;
+  padding: 0 10px;
+}
+.btn-provisional {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1.5px solid var(--primary-border);
+}
+.btn-provisional:hover:not(:disabled) {
+  background: #DCEBFF;
+  border-color: var(--primary);
 }
 
 .btn {
@@ -765,6 +792,10 @@ input, textarea, select, button {
   border-color: var(--warning);
   background: linear-gradient(180deg, #FFFBF5 0%, #FFFFFF 100%);
 }
+.table-card.billing {
+  border-color: var(--primary);
+  background: linear-gradient(180deg, #F0F6FF 0%, #FFFFFF 100%);
+}
 .table-card-top { display: flex; justify-content: space-between; align-items: center; }
 .table-name { font-size: 16px; font-weight: 800; }
 .table-status {
@@ -775,6 +806,7 @@ input, textarea, select, button {
 }
 .table-status.free { background: var(--success-soft); color: #047857; }
 .table-status.busy { background: var(--warning); color: #fff; }
+.table-status.billing { background: var(--primary); color: #fff; }
 .table-total { font-size: 17px; font-weight: 800; color: var(--primary); margin-top: auto; }
 .table-meta { font-size: 12px; color: var(--text-muted); }
 
