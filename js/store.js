@@ -138,7 +138,8 @@
         autoPrintStickers: true,
         vatPercent: 0, // 0, 8, 10
         managerPin: '1234',
-        cashierName: 'Thu ngân 01',
+        strictNoItemCancel: true, // true = Staff cannot delete/reduce ANY cart item; false = lock only bar-sent items
+        cashierName: 'Chủ quán',
         vietqr: {
           bankBin: '970422',
           bankName: 'MB Bank',
@@ -146,6 +147,11 @@
           accountName: 'NGUYEN MINH DUC'
         }
       },
+      session: {
+        role: 'OWNER', // 'OWNER' | 'STAFF'
+        name: 'Chủ quán'
+      },
+      staffList: ['Nhân viên ca sáng', 'Nhân viên ca chiều'],
       categories: DEFAULT_CATEGORIES,
       modifierGroups: DEFAULT_MODIFIER_GROUPS,
       products: DEFAULT_PRODUCTS,
@@ -172,6 +178,8 @@
       return {
         ...base,
         ...parsed,
+        session: { ...base.session, ...(parsed.session || {}) },
+        staffList: Array.isArray(parsed.staffList) && parsed.staffList.length ? parsed.staffList : base.staffList,
         settings: {
           ...base.settings,
           ...(parsed.settings || {}),
@@ -233,12 +241,48 @@
     };
   }
 
+  function isOwner() {
+    return !state.session || state.session.role === 'OWNER';
+  }
+
+  function getCurrentUser() {
+    return state.session || { role: 'OWNER', name: 'Chủ quán' };
+  }
+
+  function canModifyOrCancelItem(item) {
+    if (isOwner()) return true;
+    if (state.settings.strictNoItemCancel !== false) return false;
+    return !item || (item.sentQty || 0) === 0;
+  }
+
+  function switchToStaff(staffName) {
+    const clean = String(staffName || 'Nhân viên').trim() || 'Nhân viên';
+    state.session = { role: 'STAFF', name: clean };
+    state.settings.cashierName = clean;
+    addAudit('SWITCH_TO_STAFF', `Chuyển sang chế độ Nhân viên (${clean}) — Đã khóa quyền hủy đơn/hủy món`);
+    saveState();
+    return state.session;
+  }
+
+  function loginOwner(pin) {
+    if (String(pin || '') !== String(state.settings.managerPin || '1234')) {
+      return { ok: false, error: 'Sai mã PIN Chủ quán!' };
+    }
+    state.session = { role: 'OWNER', name: 'Chủ quán' };
+    state.settings.cashierName = 'Chủ quán';
+    addAudit('LOGIN_OWNER', 'Mở khóa tài khoản Chủ quán');
+    saveState();
+    return { ok: true, session: state.session };
+  }
+
   function addAudit(action, reason, orderCode) {
+    const user = getCurrentUser();
+    const actor = user.role === 'OWNER' ? '👑 Chủ quán' : `👤 ${user.name}`;
     state.auditLogs.unshift({
       id: uuid(),
       at: Date.now(),
       action,
-      staff: state.settings.cashierName || 'Thu ngân',
+      staff: actor,
       orderCode: orderCode || '',
       reason: reason || ''
     });
@@ -400,15 +444,18 @@
   }
 
   function voidOrder(orderId, reason, pin) {
+    if (!isOwner()) {
+      return { ok: false, error: 'Tài khoản Nhân viên không có quyền hủy đơn! Chỉ Chủ quán mới được phép.' };
+    }
     if (String(pin || '') !== String(state.settings.managerPin || '1234')) {
-      return { ok: false, error: 'Sai mã PIN quản lý!' };
+      return { ok: false, error: 'Sai mã PIN Chủ quán!' };
     }
     const order = state.orders.find((o) => o.id === orderId);
     if (!order) return { ok: false, error: 'Không tìm thấy đơn hàng.' };
     if (order.status === 'VOIDED') return { ok: false, error: 'Đơn đã được hủy trước đó.' };
 
     order.status = 'VOIDED';
-    order.voidReason = reason || 'Khách yêu cầu hủy';
+    order.voidReason = reason || 'Chủ quán xác nhận hủy';
     order.voidedAt = Date.now();
     addAudit('VOID_ORDER', order.voidReason, order.displayNo);
     saveState();
@@ -464,6 +511,11 @@
     uuid,
     formatVnd,
     computeTotals,
+    isOwner,
+    getCurrentUser,
+    canModifyOrCancelItem,
+    switchToStaff,
+    loginOwner,
     openShift,
     addShiftCashMove,
     getShiftSummary,

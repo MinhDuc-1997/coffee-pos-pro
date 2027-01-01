@@ -252,6 +252,89 @@ input, textarea, select, button {
 .top-pill-btn:hover { border-color: var(--primary-border); background: var(--primary-soft); color: var(--primary); }
 .top-pill-btn.shift-open { border-color: #A7F3D0; background: var(--success-soft); color: #047857; }
 .top-pill-btn.shift-closed { border-color: var(--warning-border); background: var(--warning-soft); color: #C2410C; }
+.top-pill-btn.role-owner { border-color: #C4B5FD; background: #F5F3FF; color: #6D28D9; }
+.top-pill-btn.role-staff { border-color: #CBD5E1; background: #F1F5F9; color: #334155; }
+
+.qty-btn.locked {
+  background: #F1F5F9;
+  color: #94A3B8;
+  font-size: 13px;
+  cursor: not-allowed;
+}
+.icon-action-btn.locked {
+  opacity: 0.55;
+  background: #F1F5F9;
+  color: #64748B;
+}
+
+.lock-screen-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 42px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+  margin-top: 24px;
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+.pin-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: transparent;
+  transition: all 0.12s;
+}
+.pin-dot.filled {
+  background: var(--primary);
+  border-color: var(--primary);
+  transform: scale(1.1);
+}
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.pin-key {
+  height: 54px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.pin-key:hover { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary); }
+.pin-key:active { transform: scale(0.95); }
+.pin-key.action { font-size: 15px; background: var(--bg); color: var(--text-muted); }
+.staff-pick-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-soft);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.staff-pick-btn:hover { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
 
 /* Category Tabs */
 .category-strip {

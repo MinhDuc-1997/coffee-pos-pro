@@ -60,6 +60,7 @@
               <button class="top-pill-btn" id="btn-parked">⏸ Tạm giữ</button>
               <button class="top-pill-btn" id="btn-customer-display" title="Mở màn hình phụ cho khách xem giỏ & quét VietQR">🖥️ Màn hình khách</button>
               <button class="top-pill-btn shift-closed" id="btn-shift-status">🟠 Chưa mở ca</button>
+              <button class="top-pill-btn role-owner" id="btn-role-badge" title="Chuyển tài khoản Chủ quán / Nhân viên">👑 Chủ quán</button>
               <button class="top-pill-btn" id="btn-install-pwa" style="display:none;background:var(--primary-soft);color:var(--primary);border-color:var(--primary-border)">📲 Cài App</button>
             </div>
 
@@ -274,14 +275,50 @@
       <!-- ==================== VIEW 6: CÀI ĐẶT ==================== -->
       <section class="view-panel" id="view-settings">
         <div class="page-container">
+          <!-- Staff Lock Screen (chỉ Chủ quán mới vào được Cài đặt) -->
+          <div id="settings-lock-screen" class="lock-screen-card" style="display:none">
+            <div style="font-size:52px">🔒</div>
+            <h2 style="margin:6px 0 4px;font-size:22px;font-weight:900">Khu vực dành riêng cho Chủ quán</h2>
+            <p style="margin:0 0 18px;color:var(--text-muted);max-width:440px">
+              Tài khoản Nhân viên không thể xem hoặc thay đổi mã PIN, tài khoản ngân hàng VietQR và dữ liệu hệ thống.
+            </p>
+            <button class="btn btn-primary" id="btn-unlock-settings">👑 Đăng nhập Chủ quán bằng Mã PIN</button>
+          </div>
+
+          <div id="settings-owner-content" style="display:flex;flex-direction:column;gap:16px">
           <div class="page-header">
             <div>
-              <h1 class="page-title">⚙️ Cài đặt Quán, Máy in & VietQR</h1>
-              <p class="page-subtitle">Dữ liệu lưu hoàn toàn offline trên máy. Hỗ trợ in 58mm/80mm, RawBT cho máy POS Android Sunmi/iMin.</p>
+              <h1 class="page-title">⚙️ Cài đặt Quán, Phân quyền & VietQR</h1>
+              <p class="page-subtitle">Dữ liệu lưu hoàn toàn offline trên máy. Chỉ tài khoản Chủ quán mới có quyền thay đổi mục này.</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-secondary btn-sm" id="btn-test-print">🖨 In thử hóa đơn</button>
               <button class="btn btn-primary btn-sm" id="btn-save-settings">💾 Lưu cài đặt</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">🔐 Phân quyền Tài khoản & Chống thất thoát</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label>Mã PIN tài khoản Chủ quán (mặc định: 1234)</label>
+                <input id="set-pin" type="password" inputmode="numeric" maxlength="8" placeholder="Nhập PIN mới" />
+              </div>
+              <div class="field">
+                <label>Chính sách hủy món của Nhân viên</label>
+                <select id="set-strict-cancel">
+                  <option value="true">🔒 Chặt nhất: Nhân viên KHÔNG thể hủy/giảm MỌI món trong giỏ</option>
+                  <option value="false">⚡ Linh hoạt: Nhân viên chỉ sửa món CHƯA báo pha chế (khóa món đã in Bar)</option>
+                </select>
+              </div>
+              <div class="field" style="grid-column:1/-1">
+                <label>Danh sách tài khoản Nhân viên (ngăn cách bằng dấu phẩy)</label>
+                <input id="set-staff-list" type="text" placeholder="VD: Nhân viên ca sáng, Nhân viên ca chiều, Bảo vệ" />
+              </div>
+            </div>
+            <div style="margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--primary-soft);color:#1E3A8A;font-size:13px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+              <span><strong>Mẹo vận hành:</strong> Trước khi giao máy POS cho nhân viên đứng quầy, hãy bấm chuyển sang chế độ <b>👤 Nhân viên</b>.</span>
+              <button class="btn btn-primary btn-sm" id="btn-quick-lock-staff">🔒 Giao máy cho Nhân viên ngay</button>
             </div>
           </div>
 
@@ -294,7 +331,6 @@
               <div class="field"><label>Mật khẩu Wifi (in cuối bill)</label><input id="set-wifi" type="text" /></div>
               <div class="field"><label>Lời chúc cuối hóa đơn</label><input id="set-footer" type="text" /></div>
               <div class="field"><label>Tên thu ngân mặc định</label><input id="set-cashier" type="text" /></div>
-              <div class="field"><label>Mã PIN quản lý (hủy đơn)</label><input id="set-pin" type="text" maxlength="8" /></div>
               <div class="field">
                 <label>Thuế VAT (%)</label>
                 <select id="set-vat">
@@ -344,6 +380,7 @@
               <button class="btn btn-secondary btn-sm" id="btn-restore-json">📂 Khôi phục từ file JSON</button>
               <input id="file-restore-json" type="file" accept=".json" style="display:none" />
             </div>
+          </div>
           </div>
         </div>
       </section>
@@ -553,6 +590,17 @@
         <button class="btn btn-secondary" data-close-modal>Hủy</button>
         <button class="btn btn-primary" id="pm-save-btn" style="flex:1">Lưu món</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CHUYỂN TÀI KHOẢN (CHỦ QUÁN / NHÂN VIÊN) ==================== -->
+  <div class="modal-backdrop" id="modal-role">
+    <div class="modal-box" style="max-width:440px">
+      <div class="modal-header">
+        <h3 class="modal-title" id="role-modal-title">🔐 Chuyển Tài Khoản</h3>
+        <button class="modal-close" data-close-modal>✕</button>
+      </div>
+      <div class="modal-body" id="role-modal-body"></div>
     </div>
   </div>
 

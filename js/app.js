@@ -213,6 +213,18 @@
         shiftBtn.innerHTML = `🟠 Chưa mở ca`;
       }
     }
+
+    const roleBtn = $('btn-role-badge');
+    if (roleBtn) {
+      const user = Store.getCurrentUser();
+      if (Store.isOwner()) {
+        roleBtn.className = 'top-pill-btn role-owner';
+        roleBtn.innerHTML = `👑 Chủ quán ▾`;
+      } else {
+        roleBtn.className = 'top-pill-btn role-staff';
+        roleBtn.innerHTML = `👤 ${esc(user.name)} 🔒`;
+      }
+    }
   }
 
   function renderCategories() {
@@ -318,6 +330,18 @@
       ctxChip.onclick = null;
     }
 
+    // Lock/unlock clear cart button for Staff
+    const clearBtn = $('btn-cart-clear');
+    if (clearBtn) {
+      if (Store.isOwner()) {
+        clearBtn.classList.remove('locked');
+        clearBtn.innerHTML = '🗑 Xóa';
+      } else {
+        clearBtn.classList.add('locked');
+        clearBtn.innerHTML = '🔒 Xóa';
+      }
+    }
+
     // Items list
     const listEl = $('cart-items');
     if (cart.items.length === 0) {
@@ -333,6 +357,8 @@
         const lineTotal = it.unitPrice * it.qty;
         const sent = it.sentQty || 0;
         const pending = Math.max(0, it.qty - sent);
+        const canCancelThis = Store.canModifyOrCancelItem(it);
+        const canDecrement = canCancelThis || (it.qty > sent && !state.settings.strictNoItemCancel);
         let barStatusHtml = '';
         if (sent >= it.qty && sent > 0) {
           barStatusHtml = `<span class="mod-chip sent-chip">✓ Đã báo bar</span>`;
@@ -346,14 +372,14 @@
         return `
           <div class="cart-item">
             <div class="ci-top">
-              <span class="ci-name" data-edit="${idx}" title="Chạm để sửa tùy chọn">${esc(it.name)}</span>
+              <span class="ci-name" data-edit="${idx}" title="${canCancelThis ? 'Chạm để sửa tùy chọn' : 'Chỉ Chủ quán mới được sửa/hủy món'}">${esc(it.name)}</span>
               <span class="ci-total">${Store.formatVnd(lineTotal)}</span>
             </div>
             ${modHtml || noteHtml || barStatusHtml ? `<div class="ci-mods">${barStatusHtml}${modHtml}${noteHtml}</div>` : ''}
             <div class="ci-bottom">
               <span class="ci-unit">${Store.formatVnd(it.unitPrice)} / ly</span>
               <div class="qty-stepper">
-                <button class="qty-btn ${it.qty <= 1 ? 'del' : ''}" data-dec="${idx}">${it.qty <= 1 ? '🗑' : '−'}</button>
+                <button class="qty-btn ${!canDecrement ? 'locked' : (it.qty <= 1 ? 'del' : '')}" data-dec="${idx}" title="${canDecrement ? 'Giảm / Xóa món' : 'Chỉ Chủ quán mới được hủy hoặc giảm món'}">${!canDecrement ? '🔒' : (it.qty <= 1 ? '🗑' : '−')}</button>
                 <span class="qty-val">${it.qty}</span>
                 <button class="qty-btn" data-inc="${idx}">+</button>
               </div>
@@ -365,6 +391,10 @@
         el.onclick = () => {
           const idx = Number(el.dataset.edit);
           const item = cart.items[idx];
+          if (!Store.canModifyOrCancelItem(item)) {
+            toast('🔒 Chỉ tài khoản Chủ quán mới được sửa hoặc hủy món này!', 'warn');
+            return;
+          }
           const prod = state.products.find((p) => p.id === item.productId);
           if (prod) openModifierModal(prod, idx, item);
         };
@@ -380,11 +410,23 @@
       listEl.querySelectorAll('[data-dec]').forEach((el) => {
         el.onclick = () => {
           const idx = Number(el.dataset.dec);
-          if (cart.items[idx].qty <= 1) cart.items.splice(idx, 1);
-          else {
-            cart.items[idx].qty -= 1;
-            if ((cart.items[idx].sentQty || 0) > cart.items[idx].qty) {
-              cart.items[idx].sentQty = cart.items[idx].qty;
+          const item = cart.items[idx];
+          const sent = item.sentQty || 0;
+          const allowDec = Store.canModifyOrCancelItem(item) || (item.qty > sent && !state.settings.strictNoItemCancel);
+          if (!allowDec) {
+            toast('🔒 Nhân viên không có quyền hủy hoặc giảm món! Cần Chủ quán mở khóa.', 'warn');
+            return;
+          }
+          if (item.qty <= 1) {
+            if (sent > 0) {
+              Store.addAudit('VOID_ITEM', `Chủ quán hủy món "${item.name}" (đã báo pha chế)`, getActiveTableName() || 'Mang đi');
+            }
+            cart.items.splice(idx, 1);
+          } else {
+            item.qty -= 1;
+            if (sent > item.qty) {
+              item.sentQty = item.qty;
+              Store.addAudit('VOID_ITEM', `Chủ quán giảm 1 ly "${item.name}" (đã báo pha chế)`, getActiveTableName() || 'Mang đi');
             }
           }
           if (cart.provisionalPrintedAt) delete cart.provisionalPrintedAt;
@@ -809,7 +851,9 @@
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button class="btn btn-secondary btn-sm" data-reprint="${o.id}">🖨 Bill</button>
                 <button class="btn btn-secondary btn-sm" data-resticker="${o.id}">🏷 Tem</button>
-                ${o.status === 'PAID' ? `<button class="btn btn-warning btn-sm" data-void="${o.id}">✖ Hủy</button>` : ''}
+                ${o.status === 'PAID' ? (Store.isOwner()
+                  ? `<button class="btn btn-warning btn-sm" data-void="${o.id}">✖ Hủy</button>`
+                  : `<span class="pill pill-cash" title="Chỉ tài khoản Chủ quán mới được hủy đơn">🔒 Chủ quán</span>`) : ''}
               </div>
             </td>
           </tr>`;
@@ -847,6 +891,10 @@
   }
 
   function openVoidModal(orderId) {
+    if (!Store.isOwner()) {
+      toast('🔒 Chỉ tài khoản Chủ quán mới có quyền hủy đơn hàng!', 'warn');
+      return;
+    }
     $('void-order-id').value = orderId;
     $('void-reason').value = '';
     $('void-pin').value = '';
@@ -856,6 +904,9 @@
   // ==================== MENU MANAGEMENT VIEW ====================
   function renderMenuManageView() {
     const state = Store.getState();
+    const owner = Store.isOwner();
+    const addBtn = $('btn-add-product');
+    if (addBtn) addBtn.style.display = owner ? 'inline-flex' : 'none';
     const tbody = $('menu-tbody');
     tbody.innerHTML = state.products.map((p) => {
       const cat = state.categories.find((c) => c.id === p.categoryId);
@@ -872,10 +923,11 @@
             </button>
           </td>
           <td>
-            <div style="display:flex;gap:6px">
-              <button class="btn btn-secondary btn-sm" data-edit-prod="${p.id}">✎ Sửa</button>
-              <button class="btn btn-secondary btn-sm" style="color:var(--danger)" data-del-prod="${p.id}">🗑</button>
-            </div>
+            ${owner ? `
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-secondary btn-sm" data-edit-prod="${p.id}">✎ Sửa</button>
+                <button class="btn btn-secondary btn-sm" style="color:var(--danger)" data-del-prod="${p.id}">🗑</button>
+              </div>` : `<span class="pill pill-cash">🔒 Chủ quán</span>`}
           </td>
         </tr>`;
     }).join('');
@@ -1030,7 +1082,13 @@
 
   // ==================== SETTINGS VIEW ====================
   function renderSettingsView() {
-    const s = Store.getState().settings;
+    const owner = Store.isOwner();
+    $('settings-lock-screen').style.display = owner ? 'none' : 'flex';
+    $('settings-owner-content').style.display = owner ? 'flex' : 'none';
+    if (!owner) return;
+
+    const state = Store.getState();
+    const s = state.settings;
     $('set-store-name').value = s.storeName;
     $('set-store-addr').value = s.storeAddress;
     $('set-store-phone').value = s.storePhone;
@@ -1038,6 +1096,8 @@
     $('set-footer').value = s.receiptFooter;
     $('set-cashier').value = s.cashierName;
     $('set-pin').value = s.managerPin;
+    $('set-strict-cancel').value = s.strictNoItemCancel === false ? 'false' : 'true';
+    $('set-staff-list').value = (state.staffList || []).join(', ');
     $('set-vat').value = String(s.vatPercent);
     $('set-paper').value = s.paperWidth;
     $('set-print-mode').value = s.printMode;
@@ -1048,6 +1108,106 @@
     $('set-acc-name').value = s.vietqr.accountName;
 
     renderSettingsQrPreview();
+  }
+
+  // ==================== ROLE SWITCH & OWNER PIN NUMPAD MODAL ====================
+  let pinBuffer = '';
+
+  function openRoleModal() {
+    pinBuffer = '';
+    renderRoleModal();
+    $('modal-role').classList.add('open');
+  }
+
+  function renderRoleModal() {
+    const state = Store.getState();
+    const user = Store.getCurrentUser();
+    const owner = Store.isOwner();
+    const body = $('role-modal-body');
+
+    if (owner) {
+      $('role-modal-title').textContent = '👑 Tài khoản Chủ quán đang mở';
+      const staffArr = state.staffList && state.staffList.length ? state.staffList : ['Nhân viên ca sáng', 'Nhân viên ca chiều'];
+      body.innerHTML = `
+        <div style="padding:12px 14px;border-radius:12px;background:#F5F3FF;border:1px solid #DDD6FE;font-size:13px;color:#5B21B6">
+          <strong>Quyền hiện tại: Chủ quán (Toàn quyền)</strong><br>
+          Chọn một tài khoản Nhân viên bên dưới để <b>khóa quyền hủy món, hủy đơn và cài đặt</b> trước khi giao máy POS.
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${staffArr.map((name) => `
+            <button type="button" class="staff-pick-btn" data-pick-staff="${esc(name)}">
+              <span>👤 ${esc(name)}</span>
+              <span class="pill pill-cash">🔒 Khóa hủy món/đơn</span>
+            </button>`).join('')}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:4px">
+          <input id="custom-staff-name" type="text" placeholder="Hoặc nhập tên nhân viên khác..." style="flex:1;height:44px;padding:0 12px;border-radius:10px;border:1.5px solid var(--border)" />
+          <button class="btn btn-primary btn-sm" style="height:44px" id="btn-pick-custom-staff">Giao máy</button>
+        </div>`;
+
+      body.querySelectorAll('[data-pick-staff]').forEach((b) => {
+        b.onclick = () => {
+          Store.switchToStaff(b.dataset.pickStaff);
+          $('modal-role').classList.remove('open');
+          renderAll();
+          toast(`🔒 Đã chuyển sang ${b.dataset.pickStaff} (đã khóa hủy món & hủy đơn)`, 'success');
+        };
+      });
+      $('btn-pick-custom-staff').onclick = () => {
+        const nm = $('custom-staff-name').value.trim();
+        if (!nm) { toast('Nhập tên nhân viên trước nhé!', 'warn'); return; }
+        Store.switchToStaff(nm);
+        $('modal-role').classList.remove('open');
+        renderAll();
+        toast(`🔒 Đã chuyển sang ${nm} (đã khóa hủy món & hủy đơn)`, 'success');
+      };
+    } else {
+      $('role-modal-title').textContent = '🔒 Mở khóa Tài khoản Chủ quán';
+      const maxLen = Math.max(4, String(state.settings.managerPin || '1234').length);
+      const dots = Array.from({ length: maxLen }, (_, i) => `<span class="pin-dot ${i < pinBuffer.length ? 'filled' : ''}"></span>`).join('');
+      body.innerHTML = `
+        <div style="text-align:center;font-size:13.5px;color:var(--text-muted)">
+          Đang đăng nhập: <strong>👤 ${esc(user.name)}</strong> (Không được hủy món / hủy đơn).<br>
+          Nhập <strong>Mã PIN Chủ quán</strong> để mở khóa toàn quyền:
+        </div>
+        <div class="pin-dots">${dots}</div>
+        <div class="pin-pad">
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button type="button" class="pin-key" data-pk="${n}">${n}</button>`).join('')}
+          <button type="button" class="pin-key action" data-pk="clear">Xóa hết</button>
+          <button type="button" class="pin-key" data-pk="0">0</button>
+          <button type="button" class="pin-key action" data-pk="back">⌫</button>
+        </div>
+        <button type="button" class="btn btn-primary" id="btn-submit-owner-pin" style="width:100%">👑 Xác nhận mở khóa Chủ quán</button>`;
+
+      const tryLogin = () => {
+        const res = Store.loginOwner(pinBuffer);
+        if (!res.ok) {
+          pinBuffer = '';
+          toast(res.error, 'warn');
+          renderRoleModal();
+          return;
+        }
+        $('modal-role').classList.remove('open');
+        renderAll();
+        toast('👑 Đã mở khóa tài khoản Chủ quán!', 'success');
+      };
+
+      body.querySelectorAll('[data-pk]').forEach((b) => {
+        b.onclick = () => {
+          const k = b.dataset.pk;
+          if (k === 'clear') pinBuffer = '';
+          else if (k === 'back') pinBuffer = pinBuffer.slice(0, -1);
+          else if (pinBuffer.length < 8) pinBuffer += k;
+
+          if (pinBuffer.length === String(state.settings.managerPin || '1234').length) {
+            tryLogin();
+          } else {
+            renderRoleModal();
+          }
+        };
+      });
+      $('btn-submit-owner-pin').onclick = tryLogin;
+    }
   }
 
   function renderSettingsQrPreview() {
@@ -1075,7 +1235,7 @@
           <div style="font-size:12px;color:var(--text-muted)">${totals.cupCount} món • Lưu lúc ${new Date(po.createdAt).toLocaleTimeString('vi-VN')}</div>
           <div style="display:flex;gap:8px;margin-top:6px">
             <button class="btn btn-primary btn-sm" style="flex:1" data-recall="${po.id}">↩ Gọi lại đơn này</button>
-            <button class="btn btn-secondary btn-sm" style="color:var(--danger)" data-del-park="${po.id}">🗑</button>
+            ${Store.isOwner() ? `<button class="btn btn-secondary btn-sm" style="color:var(--danger)" data-del-park="${po.id}">🗑</button>` : ''}
           </div>
         </div>`;
     }).join('') : `<div style="text-align:center;padding:24px;color:var(--text-muted)">Không có đơn tạm giữ nào.</div>`;
@@ -1143,14 +1303,22 @@
       };
     });
 
-    // Clear cart
+    // Clear cart (Owner only!)
     $('btn-cart-clear').onclick = () => {
+      if (!Store.isOwner()) {
+        toast('🔒 Chỉ tài khoản Chủ quán mới có quyền xóa giỏ hàng / hủy món!', 'warn');
+        return;
+      }
       const cart = getCurrentCart();
       if (!cart.items.length) return;
       if (!confirm('Xóa toàn bộ món trong giỏ hiện tại?')) return;
+      if (cart.items.some((i) => (i.sentQty || 0) > 0)) {
+        Store.addAudit('CLEAR_CART', `Chủ quán xóa toàn bộ giỏ (${cart.items.length} dòng món)`, getActiveTableName() || 'Mang đi');
+      }
       cart.items = [];
       cart.discountType = 'none';
       cart.discountValue = 0;
+      if (cart.provisionalPrintedAt) delete cart.provisionalPrintedAt;
       persistIfTable();
       renderAll();
     };
@@ -1293,6 +1461,9 @@
     // Top bar actions
     $('btn-parked').onclick = openParkedModal;
     $('btn-shift-status').onclick = openShiftModal;
+    $('btn-role-badge').onclick = openRoleModal;
+    $('btn-unlock-settings').onclick = openRoleModal;
+    $('btn-quick-lock-staff').onclick = openRoleModal;
     $('btn-customer-display').onclick = () => {
       window.open('./customer.html', 'CoffeePOSCustomerDisplay', 'width=960,height=640');
       setTimeout(syncCustomerDisplayCart, 500);
@@ -1419,14 +1590,20 @@
     $('set-acc-no').oninput = renderSettingsQrPreview;
 
     $('btn-save-settings').onclick = () => {
-      const s = Store.getState().settings;
+      if (!Store.isOwner()) { toast('🔒 Chỉ Chủ quán mới được lưu cài đặt!', 'warn'); return; }
+      const state = Store.getState();
+      const s = state.settings;
       s.storeName = $('set-store-name').value.trim() || 'QUÁN CÀ PHÊ';
       s.storeAddress = $('set-store-addr').value.trim();
       s.storePhone = $('set-store-phone').value.trim();
       s.wifiPass = $('set-wifi').value.trim();
       s.receiptFooter = $('set-footer').value.trim();
-      s.cashierName = $('set-cashier').value.trim() || 'Thu ngân 01';
-      s.managerPin = $('set-pin').value.trim() || '1234';
+      s.cashierName = $('set-cashier').value.trim() || 'Chủ quán';
+      const newPin = $('set-pin').value.trim();
+      if (newPin.length >= 4) s.managerPin = newPin;
+      s.strictNoItemCancel = $('set-strict-cancel').value !== 'false';
+      const parsedStaff = $('set-staff-list').value.split(',').map((x) => x.trim()).filter(Boolean);
+      if (parsedStaff.length) state.staffList = parsedStaff;
       s.vatPercent = Number($('set-vat').value) || 0;
       s.paperWidth = $('set-paper').value;
       s.printMode = $('set-print-mode').value;
