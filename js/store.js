@@ -1,0 +1,481 @@
+/**
+ * Offline-First Coffee POS Data Store (localStorage SSOT + BroadcastChannel Customer Sync)
+ * Strictly integer VND arithmetic — never uses Float/Double for money.
+ */
+(function (global) {
+  'use strict';
+
+  const STORAGE_KEY = 'coffee_pos_pro_state_v1';
+  const DISPLAY_KEY = 'coffee_pos_pro_customer_display_v1';
+  const CHANNEL_NAME = 'coffee_pos_pro_display_channel';
+
+  const DEFAULT_MODIFIER_GROUPS = [
+    {
+      id: 'size',
+      name: 'Chọn Size',
+      type: 'single',
+      required: true,
+      options: [
+        { id: 'size_m', name: 'Size M', shortLabel: 'M', price: 0, isDefault: true },
+        { id: 'size_l', name: 'Size L', shortLabel: 'L', price: 7000 },
+        { id: 'size_xl', name: 'Size XL', shortLabel: 'XL', price: 12000 }
+      ]
+    },
+    {
+      id: 'sugar',
+      name: 'Mức đường',
+      type: 'single',
+      required: true,
+      options: [
+        { id: 's_100', name: '100% Đường', shortLabel: '100Đ', price: 0, isDefault: true },
+        { id: 's_70', name: '70% Đường', shortLabel: '70Đ', price: 0 },
+        { id: 's_50', name: '50% Đường', shortLabel: '50Đ', price: 0 },
+        { id: 's_30', name: '30% Đường', shortLabel: '30Đ', price: 0 },
+        { id: 's_0', name: 'Không đường', shortLabel: '0Đ', price: 0 }
+      ]
+    },
+    {
+      id: 'ice',
+      name: 'Mức đá',
+      type: 'single',
+      required: true,
+      options: [
+        { id: 'i_100', name: 'Đá thường', shortLabel: '100% đá', price: 0, isDefault: true },
+        { id: 'i_50', name: 'Ít đá', shortLabel: 'Ít đá', price: 0 },
+        { id: 'i_0', name: 'Không đá', shortLabel: '0 đá', price: 0 },
+        { id: 'i_sep', name: 'Đá riêng', shortLabel: 'Đá riêng', price: 0 },
+        { id: 'i_hot', name: 'Nóng', shortLabel: 'Nóng', price: 0 }
+      ]
+    },
+    {
+      id: 'topping',
+      name: 'Topping thêm',
+      type: 'multi',
+      required: false,
+      options: [
+        { id: 't_tc_trang', name: 'Trân châu trắng', shortLabel: '+TC Trắng', price: 8000 },
+        { id: 't_tc_den', name: 'Trân châu đường đen', shortLabel: '+TC Đen', price: 8000 },
+        { id: 't_kem_cheese', name: 'Kem Cheese', shortLabel: '+Kem Cheese', price: 10000 },
+        { id: 't_thach_dua', name: 'Thạch dừa', shortLabel: '+Thạch dừa', price: 6000 },
+        { id: 't_shot', name: 'Thêm 1 Shot Espresso', shortLabel: '+1 Shot', price: 12000 }
+      ]
+    }
+  ];
+
+  const DEFAULT_CATEGORIES = [
+    { id: 'coffee', name: 'Cà phê', icon: '☕', color: '#6D4C41' },
+    { id: 'tea', name: 'Trà trái cây', icon: '🍑', color: '#D84315' },
+    { id: 'milktea', name: 'Trà sữa & Matcha', icon: '🧋', color: '#2E7D32' },
+    { id: 'pastry', name: 'Bánh & Ăn nhẹ', icon: '🥐', color: '#B7791F' }
+  ];
+
+  const DEFAULT_PRODUCTS = [
+    { id: 'p1', name: 'Cà Phê Sữa Đá', shortName: 'CF Sữa Đá', categoryId: 'coffee', price: 29000, emoji: '🧋', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p2', name: 'Cà Phê Đen Đá', shortName: 'CF Đen Đá', categoryId: 'coffee', price: 25000, emoji: '☕', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p3', name: 'Bạc Xỉu Đá', shortName: 'Bạc Xỉu', categoryId: 'coffee', price: 32000, emoji: '🥛', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p4', name: 'Cà Phê Muối', shortName: 'CF Muối', categoryId: 'coffee', price: 39000, emoji: '🧂', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p5', name: 'Americano Đá', shortName: 'Americano', categoryId: 'coffee', price: 35000, emoji: '🧊', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p6', name: 'Latte Nóng / Đá', shortName: 'Latte', categoryId: 'coffee', price: 45000, emoji: '🤎', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+
+    { id: 'p7', name: 'Trà Đào Cam Sả', shortName: 'Trà Đào Cam Sả', categoryId: 'tea', price: 42000, emoji: '🍑', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p8', name: 'Trà Vải Hoa Hồng', shortName: 'Trà Vải', categoryId: 'tea', price: 42000, emoji: '🌺', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p9', name: 'Trà Chanh Giã Tay', shortName: 'Trà Chanh Giã Tay', categoryId: 'tea', price: 35000, emoji: '🍋', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p10', name: 'Trà Mãng Cầu', shortName: 'Trà Mãng Cầu', categoryId: 'tea', price: 45000, emoji: '🍈', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+
+    { id: 'p11', name: 'Trà Sữa Ô Long', shortName: 'TS Ô Long', categoryId: 'milktea', price: 39000, emoji: '🧋', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p12', name: 'Sữa Tươi TC Đường Đen', shortName: 'ST TC Đường Đen', categoryId: 'milktea', price: 45000, emoji: '🍮', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+    { id: 'p13', name: 'Matcha Latte', shortName: 'Matcha Latte', categoryId: 'milktea', price: 48000, emoji: '🍵', hasModifiers: true, modifierGroups: ['size', 'sugar', 'ice', 'topping'], available: true },
+
+    { id: 'p14', name: 'Croissant Bơ Pháp', shortName: 'Croissant', categoryId: 'pastry', price: 32000, emoji: '🥐', hasModifiers: false, modifierGroups: [], available: true },
+    { id: 'p15', name: 'Bánh Tiramisu', shortName: 'Tiramisu', categoryId: 'pastry', price: 45000, emoji: '🍰', hasModifiers: false, modifierGroups: [], available: true },
+    { id: 'p16', name: 'Bánh Mì Que Pate', shortName: 'BM Que Pate', categoryId: 'pastry', price: 18000, emoji: '🥖', hasModifiers: false, modifierGroups: [], available: true }
+  ];
+
+  const DEFAULT_TABLES = [
+    { id: 't1', area: 'Tầng 1', name: 'Bàn 01' },
+    { id: 't2', area: 'Tầng 1', name: 'Bàn 02' },
+    { id: 't3', area: 'Tầng 1', name: 'Bàn 03' },
+    { id: 't4', area: 'Tầng 1', name: 'Bàn 04' },
+    { id: 't5', area: 'Tầng 1', name: 'Bàn 05' },
+    { id: 't6', area: 'Tầng 1', name: 'Bàn 06' },
+    { id: 't7', area: 'Tầng 2', name: 'Bàn 07' },
+    { id: 't8', area: 'Tầng 2', name: 'Bàn 08' },
+    { id: 't9', area: 'Tầng 2', name: 'Bàn 09' },
+    { id: 't10', area: 'Tầng 2', name: 'Bàn 10' },
+    { id: 't11', area: 'Sân vườn', name: 'Sân 01' },
+    { id: 't12', area: 'Sân vườn', name: 'Sân 02' }
+  ];
+
+  function todayKey() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function uuid() {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+    return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+  }
+
+  function formatVnd(amount) {
+    const n = Math.round(Number(amount) || 0);
+    return n.toLocaleString('vi-VN') + 'đ';
+  }
+
+  function createInitialState() {
+    return {
+      settings: {
+        storeName: 'CÀ PHÊ SÀI GÒN ROASTERY',
+        storeAddress: '128 Nguyễn Huệ, Quận 1, TP.HCM',
+        storePhone: '0909 123 456',
+        wifiPass: 'caphengon123',
+        receiptFooter: 'Cảm ơn quý khách! Hẹn gặp lại!',
+        paperWidth: '80mm', // '58mm' | '80mm'
+        printMode: 'browser', // 'browser' | 'rawbt'
+        autoPrintBill: true,
+        autoPrintStickers: true,
+        vatPercent: 0, // 0, 8, 10
+        managerPin: '1234',
+        cashierName: 'Thu ngân 01',
+        vietqr: {
+          bankBin: '970422',
+          bankName: 'MB Bank',
+          accountNo: '0909123456',
+          accountName: 'NGUYEN MINH DUC'
+        }
+      },
+      categories: DEFAULT_CATEGORIES,
+      modifierGroups: DEFAULT_MODIFIER_GROUPS,
+      products: DEFAULT_PRODUCTS,
+      tables: DEFAULT_TABLES,
+      tableCarts: {}, // tableId -> { items, discountType, discountValue, note, openedAt, sentCount }
+      parkedOrders: [], // [{ id, label, orderType, items, discountType, discountValue, note, createdAt }]
+      dailySeq: { date: todayKey(), seq: 0 },
+      activeShift: null, // { id, cashierName, openedAt, openingFloat, cashIn, cashOut, cashMoves: [] }
+      closedShifts: [],
+      orders: [], // completed or voided orders
+      auditLogs: [] // [{ id, at, action, staff, orderCode, reason }]
+    };
+  }
+
+  let state = loadState();
+  const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createInitialState();
+      const parsed = JSON.parse(raw);
+      const base = createInitialState();
+      return {
+        ...base,
+        ...parsed,
+        settings: {
+          ...base.settings,
+          ...(parsed.settings || {}),
+          vietqr: { ...base.settings.vietqr, ...((parsed.settings && parsed.settings.vietqr) || {}) }
+        }
+      };
+    } catch (e) {
+      return createInitialState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.error('Failed to persist POS state:', e);
+    }
+  }
+
+  function computeTotals(items, discountType, discountValue, vatPercent) {
+    let subtotal = 0;
+    let cupCount = 0;
+    for (const item of items) {
+      const unit = Math.round(Number(item.basePrice) || 0) + Math.round(Number(item.modifierPrice) || 0);
+      const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+      subtotal += unit * qty;
+      cupCount += qty;
+    }
+
+    let discount = 0;
+    const dVal = Math.max(0, Math.round(Number(discountValue) || 0));
+    if (discountType === 'percent') {
+      const pct = Math.min(100, dVal);
+      discount = Math.round((subtotal * pct) / 100);
+    } else if (discountType === 'fixed') {
+      discount = Math.min(subtotal, dVal);
+    }
+
+    const afterDiscount = Math.max(0, subtotal - discount);
+    const vatPct = Math.max(0, Math.round(Number(vatPercent) || 0));
+    const vat = vatPct > 0 ? Math.round((afterDiscount * vatPct) / 100) : 0;
+    const total = afterDiscount + vat;
+
+    return { subtotal, discount, vat, total, cupCount };
+  }
+
+  function nextOrderNumber() {
+    const today = todayKey();
+    if (!state.dailySeq || state.dailySeq.date !== today) {
+      state.dailySeq = { date: today, seq: 0 };
+    }
+    state.dailySeq.seq += 1;
+    const seqStr = String(state.dailySeq.seq).padStart(3, '0');
+    const compactDate = today.replace(/-/g, '').slice(4); // MMDD
+    return {
+      seq: state.dailySeq.seq,
+      displayNo: '#' + seqStr,
+      transferCode: 'CF' + compactDate + seqStr
+    };
+  }
+
+  function addAudit(action, reason, orderCode) {
+    state.auditLogs.unshift({
+      id: uuid(),
+      at: Date.now(),
+      action,
+      staff: state.settings.cashierName || 'Thu ngân',
+      orderCode: orderCode || '',
+      reason: reason || ''
+    });
+    if (state.auditLogs.length > 500) state.auditLogs.length = 500;
+  }
+
+  function openShift(openingFloatVnd, cashierName) {
+    if (cashierName) state.settings.cashierName = cashierName.trim();
+    state.activeShift = {
+      id: uuid(),
+      cashierName: state.settings.cashierName,
+      openedAt: Date.now(),
+      openingFloat: Math.max(0, Math.round(Number(openingFloatVnd) || 0)),
+      cashMoves: []
+    };
+    addAudit('OPEN_SHIFT', `Mở ca với tiền đầu ca ${formatVnd(state.activeShift.openingFloat)}`);
+    saveState();
+    return state.activeShift;
+  }
+
+  function addShiftCashMove(type, amountVnd, note) {
+    if (!state.activeShift) return null;
+    const move = {
+      id: uuid(),
+      type, // 'IN' | 'OUT'
+      amount: Math.max(0, Math.round(Number(amountVnd) || 0)),
+      note: note || '',
+      at: Date.now()
+    };
+    state.activeShift.cashMoves.push(move);
+    addAudit(type === 'IN' ? 'CASH_IN' : 'CASH_OUT', `${formatVnd(move.amount)} - ${move.note}`);
+    saveState();
+    return move;
+  }
+
+  function getShiftSummary(shift) {
+    const sh = shift || state.activeShift;
+    if (!sh) return null;
+    const shiftOrders = state.orders.filter((o) => o.shiftId === sh.id && o.status === 'PAID');
+    const voidedOrders = state.orders.filter((o) => o.shiftId === sh.id && o.status === 'VOIDED');
+
+    let cashSales = 0, qrSales = 0, cardSales = 0, totalDiscount = 0, totalRevenue = 0;
+    for (const o of shiftOrders) {
+      totalRevenue += o.total;
+      totalDiscount += o.discount;
+      if (o.paymentMethod === 'CASH') cashSales += o.total;
+      else if (o.paymentMethod === 'VIETQR') qrSales += o.total;
+      else cardSales += o.total;
+    }
+    const cashIn = (sh.cashMoves || []).filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0);
+    const cashOut = (sh.cashMoves || []).filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0);
+    const expectedCash = sh.openingFloat + cashSales + cashIn - cashOut;
+
+    return {
+      shift: sh,
+      orderCount: shiftOrders.length,
+      voidCount: voidedOrders.length,
+      totalRevenue,
+      totalDiscount,
+      cashSales,
+      qrSales,
+      cardSales,
+      cashIn,
+      cashOut,
+      expectedCash
+    };
+  }
+
+  function closeShift(actualCountedCashVnd, note) {
+    if (!state.activeShift) return null;
+    const summary = getShiftSummary(state.activeShift);
+    const actual = Math.max(0, Math.round(Number(actualCountedCashVnd) || 0));
+    const closed = {
+      ...state.activeShift,
+      closedAt: Date.now(),
+      orderCount: summary.orderCount,
+      voidCount: summary.voidCount,
+      totalRevenue: summary.totalRevenue,
+      cashSales: summary.cashSales,
+      qrSales: summary.qrSales,
+      cardSales: summary.cardSales,
+      cashIn: summary.cashIn,
+      cashOut: summary.cashOut,
+      expectedCash: summary.expectedCash,
+      actualCash: actual,
+      variance: actual - summary.expectedCash,
+      note: note || ''
+    };
+    state.closedShifts.unshift(closed);
+    state.activeShift = null;
+    addAudit('CLOSE_SHIFT', `Kết ca. Kỳ vọng ${formatVnd(closed.expectedCash)}, Thực đếm ${formatVnd(actual)}, Lệch ${formatVnd(closed.variance)}`);
+    saveState();
+    return closed;
+  }
+
+  function finalizeOrder(params) {
+    // Auto-open a shift if cashier forgot, so sales are never blocked
+    if (!state.activeShift) {
+      openShift(0, state.settings.cashierName);
+    }
+    const num = nextOrderNumber();
+    const totals = computeTotals(params.items, params.discountType, params.discountValue, state.settings.vatPercent);
+    const receivedCash = params.paymentMethod === 'CASH'
+      ? Math.max(totals.total, Math.round(Number(params.receivedCash) || totals.total))
+      : totals.total;
+    const changeVnd = params.paymentMethod === 'CASH' ? Math.max(0, receivedCash - totals.total) : 0;
+
+    // Deep immutable snapshot of items
+    const snapshotItems = params.items.map((it) => ({
+      productId: it.productId,
+      name: it.name,
+      shortName: it.shortName || it.name,
+      basePrice: Math.round(Number(it.basePrice) || 0),
+      modifierPrice: Math.round(Number(it.modifierPrice) || 0),
+      unitPrice: Math.round(Number(it.basePrice) || 0) + Math.round(Number(it.modifierPrice) || 0),
+      qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+      modifiers: (it.modifiers || []).map((m) => ({
+        groupId: m.groupId,
+        name: m.name,
+        shortLabel: m.shortLabel || m.name,
+        price: Math.round(Number(m.price) || 0)
+      })),
+      note: it.note || ''
+    }));
+
+    const order = {
+      id: uuid(),
+      seq: num.seq,
+      displayNo: num.displayNo,
+      transferCode: num.transferCode,
+      shiftId: state.activeShift.id,
+      cashierName: state.settings.cashierName,
+      orderType: params.orderType || 'TAKEAWAY', // TAKEAWAY | DINE_IN | DELIVERY
+      tableId: params.tableId || null,
+      tableName: params.tableName || null,
+      customerNote: params.customerNote || '',
+      items: snapshotItems,
+      subtotal: totals.subtotal,
+      discountType: params.discountType || 'none',
+      discountValue: Math.round(Number(params.discountValue) || 0),
+      discount: totals.discount,
+      vatPercent: state.settings.vatPercent,
+      vat: totals.vat,
+      total: totals.total,
+      cupCount: totals.cupCount,
+      paymentMethod: params.paymentMethod || 'CASH', // CASH | VIETQR | CARD
+      receivedCash,
+      changeVnd,
+      status: 'PAID',
+      createdAt: Date.now()
+    };
+
+    state.orders.unshift(order);
+    if (order.tableId && state.tableCarts[order.tableId]) {
+      delete state.tableCarts[order.tableId];
+    }
+    saveState();
+    return order;
+  }
+
+  function voidOrder(orderId, reason, pin) {
+    if (String(pin || '') !== String(state.settings.managerPin || '1234')) {
+      return { ok: false, error: 'Sai mã PIN quản lý!' };
+    }
+    const order = state.orders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, error: 'Không tìm thấy đơn hàng.' };
+    if (order.status === 'VOIDED') return { ok: false, error: 'Đơn đã được hủy trước đó.' };
+
+    order.status = 'VOIDED';
+    order.voidReason = reason || 'Khách yêu cầu hủy';
+    order.voidedAt = Date.now();
+    addAudit('VOID_ORDER', order.voidReason, order.displayNo);
+    saveState();
+    return { ok: true, order };
+  }
+
+  function broadcastCustomerDisplay(payload) {
+    const data = {
+      ...payload,
+      storeName: state.settings.storeName,
+      storeAddress: state.settings.storeAddress,
+      updatedAt: Date.now()
+    };
+    try {
+      localStorage.setItem(DISPLAY_KEY, JSON.stringify(data));
+    } catch (e) {}
+    if (channel) {
+      try { channel.postMessage(data); } catch (e) {}
+    }
+  }
+
+  function exportOrdersCsv() {
+    const headers = ['MaDon', 'ThoiGian', 'LoaiDon', 'Ban', 'ThuNgan', 'TrangThai', 'PhuongThuc', 'TamTinh', 'GiamGia', 'VAT', 'TongCong', 'ChiTietMon'];
+    const rows = state.orders.map((o) => {
+      const dt = new Date(o.createdAt).toLocaleString('vi-VN');
+      const itemsStr = o.items.map((i) => `${i.qty}x ${i.name}`).join(' | ');
+      return [
+        o.displayNo, dt, o.orderType, o.tableName || '', o.cashierName, o.status,
+        o.paymentMethod, o.subtotal, o.discount, o.vat, o.total, itemsStr
+      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+    });
+    return '\uFEFF' + [headers.join(','), ...rows].join('\n');
+  }
+
+  function exportBackupJson() {
+    return JSON.stringify(state, null, 2);
+  }
+
+  function importBackupJson(jsonStr) {
+    const parsed = JSON.parse(jsonStr);
+    if (!parsed || !Array.isArray(parsed.products)) {
+      throw new Error('File sao lưu không hợp lệ.');
+    }
+    state = { ...createInitialState(), ...parsed };
+    saveState();
+    return state;
+  }
+
+  global.PosStore = {
+    getState: () => state,
+    saveState,
+    todayKey,
+    uuid,
+    formatVnd,
+    computeTotals,
+    openShift,
+    addShiftCashMove,
+    getShiftSummary,
+    closeShift,
+    finalizeOrder,
+    voidOrder,
+    addAudit,
+    broadcastCustomerDisplay,
+    exportOrdersCsv,
+    exportBackupJson,
+    importBackupJson,
+    DISPLAY_KEY,
+    CHANNEL_NAME
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

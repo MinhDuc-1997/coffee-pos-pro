@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Màn hình Khách hàng — Cà Phê POS Pro</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #0B66FF 0%, #1E40AF 100%);
+      color: #0F172A;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .panel {
+      width: 100%;
+      max-width: 960px;
+      min-height: 540px;
+      background: #FFFFFF;
+      border-radius: 26px;
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.28);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      background: #F8FAFC;
+      border-bottom: 1px solid #E2E8F0;
+      padding: 18px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand { font-size: 22px; font-weight: 900; color: #0B66FF; display: flex; align-items: center; gap: 10px; }
+    .clock { font-size: 15px; font-weight: 700; color: #64748B; }
+    .content { flex: 1; padding: 28px; display: flex; align-items: center; justify-content: center; }
+
+    /* Idle */
+    .idle-box { text-align: center; max-width: 560px; }
+    .idle-icon { font-size: 84px; margin-bottom: 12px; }
+    .idle-title { font-size: 32px; font-weight: 900; margin: 0 0 8px; }
+    .idle-sub { font-size: 18px; color: #64748B; margin: 0; }
+
+    /* Cart */
+    .cart-view { width: 100%; display: flex; flex-direction: column; height: 100%; gap: 16px; }
+    .cart-list { flex: 1; display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; }
+    .line {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 16px; border-radius: 14px; background: #F8FAFC; border: 1px solid #E2E8F0;
+    }
+    .line-name { font-size: 18px; font-weight: 800; }
+    .line-mods { font-size: 13px; color: #0B66FF; font-weight: 600; margin-top: 2px; }
+    .line-price { font-size: 19px; font-weight: 900; }
+    .grand-bar {
+      background: #EBF3FF; border: 2px solid #BBD6FF; border-radius: 18px;
+      padding: 18px 24px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .grand-bar span:first-child { font-size: 20px; font-weight: 800; color: #1E3A8A; }
+    .grand-bar span:last-child { font-size: 34px; font-weight: 900; color: #0B66FF; }
+
+    /* VietQR */
+    .qr-view { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+    .qr-view canvas { padding: 14px; background: #fff; border: 2px solid #BBD6FF; border-radius: 20px; box-shadow: 0 12px 28px rgba(11, 102, 255, 0.14); }
+    .qr-amount { font-size: 34px; font-weight: 900; color: #0B66FF; }
+    .qr-meta { font-size: 16px; font-weight: 700; color: #334155; }
+
+    /* Thanks */
+    .thanks-view { text-align: center; }
+    .thanks-badge { width: 92px; height: 92px; border-radius: 50%; background: #ECFDF5; color: #10B981; font-size: 52px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <div class="topbar">
+      <div class="brand">☕ <span id="cd-store">CÀ PHÊ SÀI GÒN ROASTERY</span></div>
+      <div class="clock" id="cd-clock"></div>
+    </div>
+    <div class="content" id="cd-content"></div>
+  </div>
+
+  <script src="./js/qr-vietqr.js"></script>
+  <script>
+    const DISPLAY_KEY = 'coffee_pos_pro_customer_display_v1';
+    const CHANNEL_NAME = 'coffee_pos_pro_display_channel';
+    const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('vi-VN') + 'đ';
+
+    function updateClock() {
+      document.getElementById('cd-clock').textContent = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function render(data) {
+      if (!data) data = { mode: 'IDLE' };
+      if (data.storeName) document.getElementById('cd-store').textContent = data.storeName;
+      const el = document.getElementById('cd-content');
+
+      if (data.mode === 'VIETQR') {
+        el.innerHTML = `
+          <div class="qr-view">
+            <div style="font-size:20px;font-weight:800;color:#0F172A">Quý khách vui lòng quét mã VietQR để thanh toán</div>
+            <canvas id="cd-qr-canvas" width="280" height="280"></canvas>
+            <div class="qr-amount">${fmt(data.amountVnd)}</div>
+            <div class="qr-meta">${data.bankName || ''} • STK: ${data.accountNo || ''} • ${data.accountName || ''}</div>
+            <div style="font-size:14px;color:#64748B">Nội dung chuyển khoản tự động: <strong>${data.transferCode || ''}</strong></div>
+          </div>`;
+        window.VietQR.renderQrToCanvas(document.getElementById('cd-qr-canvas'), data.qrPayload, 280);
+      } else if (data.mode === 'CART' && data.items && data.items.length) {
+        el.innerHTML = `
+          <div class="cart-view">
+            <div class="cart-list">
+              ${data.items.map((it) => `
+                <div class="line">
+                  <div>
+                    <div class="line-name">${it.qty}x ${it.name}</div>
+                    ${it.modifiers && it.modifiers.length ? `<div class="line-mods">${it.modifiers.map((m) => m.shortLabel || m.name).join(' • ')}</div>` : ''}
+                  </div>
+                  <div class="line-price">${fmt(it.unitPrice * it.qty)}</div>
+                </div>`).join('')}
+            </div>
+            <div class="grand-bar">
+              <span>Tổng cộng (${data.totals.cupCount} món)</span>
+              <span>${fmt(data.totals.total)}</span>
+            </div>
+          </div>`;
+      } else if (data.mode === 'THANKS') {
+        el.innerHTML = `
+          <div class="thanks-view">
+            <div class="thanks-badge">✓</div>
+            <h1 style="margin:0 0 8px;font-size:32px;font-weight:900;color:#047857">Cảm ơn quý khách!</h1>
+            <p style="font-size:20px;color:#334155;margin:0">Đơn <strong>${data.orderNo || ''}</strong> đã thanh toán thành công (${fmt(data.total)}).</p>
+            ${data.changeVnd > 0 ? `<p style="font-size:24px;font-weight:900;color:#0B66FF;margin-top:12px">Tiền thối lại: ${fmt(data.changeVnd)}</p>` : ''}
+          </div>`;
+      } else {
+        el.innerHTML = `
+          <div class="idle-box">
+            <div class="idle-icon">☕</div>
+            <h1 class="idle-title">Kính chào quý khách!</h1>
+            <p class="idle-sub">Chúc quý khách một ngày thật nhiều năng lượng.<br>Quý khách có thể thanh toán Tiền mặt hoặc quét VietQR siêu tốc.</p>
+          </div>`;
+      }
+    }
+
+    // Initial load + live updates
+    try {
+      const saved = localStorage.getItem(DISPLAY_KEY);
+      render(saved ? JSON.parse(saved) : { mode: 'IDLE' });
+    } catch (e) { render({ mode: 'IDLE' }); }
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(CHANNEL_NAME);
+      ch.onmessage = (e) => render(e.data);
+    }
+    window.addEventListener('storage', (e) => {
+      if (e.key === DISPLAY_KEY && e.newValue) {
+        try { render(JSON.parse(e.newValue)); } catch (err) {}
+      }
+    });
+  </script>
+</body>
+</html>

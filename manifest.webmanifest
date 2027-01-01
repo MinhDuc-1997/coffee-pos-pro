@@ -1,0 +1,20 @@
+{
+  "name": "Cà Phê POS Pro — Phần mềm bán hàng quán cà phê",
+  "short_name": "Cà Phê POS",
+  "description": "Ứng dụng POS bán cà phê & trà sữa đa nền tảng (Web, PWA, Android POS Sunmi/iMin) hoạt động 100% offline, hỗ trợ VietQR động và in nhiệt 58mm/80mm/tem ly.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAF7F2",
+  "theme_color": "#3E2723",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
