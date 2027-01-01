@@ -157,8 +157,10 @@
         cloud: {
           enabled: false,
           storeId: 'quan-cafe-01',
-          primary: 'supabase', // 'supabase' | 'firebase'
+          primary: 'nas', // 'nas' | 'supabase' | 'firebase'
           dualWrite: true,
+          nasUrl: '',
+          nasSecret: '',
           supabaseUrl: '',
           supabaseKey: '',
           firebaseUrl: '',

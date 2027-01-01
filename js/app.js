@@ -248,24 +248,24 @@
     const btn = $('btn-cloud-status');
     if (!btn || !Cloud) return;
     const st = Cloud.getStatus();
-    if (st.mode === 'DUAL_OK') {
+    if (st.mode === 'MULTI_OK') {
       btn.className = 'top-pill-btn shift-open';
-      btn.innerHTML = '🟢 Cloud Kép';
+      btn.innerHTML = st.nasOk ? '🟢 NAS + Cloud' : '🟢 Cloud Kép';
+    } else if (st.mode === 'NAS_ONLY') {
+      btn.className = 'top-pill-btn shift-open';
+      btn.innerHTML = '🟢 Synology NAS';
     } else if (st.mode === 'SUPABASE_ONLY') {
       btn.className = 'top-pill-btn shift-open';
       btn.innerHTML = '🟢 Supabase';
     } else if (st.mode === 'FIREBASE_ONLY') {
       btn.className = 'top-pill-btn shift-open';
       btn.innerHTML = '🟢 Firebase';
-    } else if (st.mode === 'FAILOVER_FIREBASE') {
+    } else if (st.mode === 'FAILOVER') {
       btn.className = 'top-pill-btn shift-closed';
-      btn.innerHTML = '🟡 Dự phòng FB';
-    } else if (st.mode === 'FAILOVER_SUPABASE') {
-      btn.className = 'top-pill-btn shift-closed';
-      btn.innerHTML = '🟡 Dự phòng SB';
+      btn.innerHTML = `🟡 Dự phòng (${st.activeProvider === 'nas' ? 'NAS' : (st.activeProvider === 'firebase' ? 'FB' : 'SB')})`;
     } else if (st.mode === 'ERROR') {
       btn.className = 'top-pill-btn shift-closed';
-      btn.innerHTML = '🔴 Lỗi Cloud';
+      btn.innerHTML = '🔴 Lỗi Sync';
     } else {
       btn.className = 'top-pill-btn';
       btn.innerHTML = '⚪ Lưu máy';
@@ -1299,12 +1299,14 @@
     $('set-acc-no').value = s.vietqr.accountNo;
     $('set-acc-name').value = s.vietqr.accountName;
 
-    // Cloud Sync fields (Dual Supabase + Firebase)
+    // Cloud Sync fields (Synology NAS + Supabase + Firebase)
     const cl = s.cloud || {};
     $('set-cloud-enabled').checked = Boolean(cl.enabled);
     $('set-cloud-store').value = cl.storeId || 'quan-cafe-01';
-    $('set-cloud-primary').value = cl.primary || 'supabase';
+    $('set-cloud-primary').value = cl.primary || 'nas';
     $('set-cloud-dual').checked = cl.dualWrite !== false;
+    $('set-nas-url').value = cl.nasUrl || '';
+    $('set-nas-secret').value = cl.nasSecret || '';
     $('set-sb-url').value = cl.supabaseUrl || '';
     $('set-sb-key').value = cl.supabaseKey || '';
     $('set-fb-url').value = cl.firebaseUrl || '';
@@ -1897,8 +1899,10 @@
       s.cloud = {
         enabled: $('set-cloud-enabled').checked,
         storeId: $('set-cloud-store').value.trim() || 'quan-cafe-01',
-        primary: $('set-cloud-primary').value || 'supabase',
+        primary: $('set-cloud-primary').value || 'nas',
         dualWrite: $('set-cloud-dual').checked,
+        nasUrl: $('set-nas-url').value.trim(),
+        nasSecret: $('set-nas-secret').value.trim(),
         supabaseUrl: $('set-sb-url').value.trim(),
         supabaseKey: $('set-sb-key').value.trim(),
         firebaseUrl: $('set-fb-url').value.trim(),
@@ -1913,10 +1917,22 @@
       Store.saveState();
       if (Cloud) Cloud.start();
       renderAll();
-      toast('Đã lưu cài đặt hệ thống & cấu hình Cloud!', 'success');
+      toast('Đã lưu cài đặt hệ thống & cấu hình Đồng bộ!', 'success');
     };
 
-    // Dual-Cloud helper buttons
+    // Auto-fill NAS URL when opened directly from Synology NAS
+    $('btn-use-current-nas').onclick = () => {
+      if (location.hostname.endsWith('github.io')) {
+        toast('Bạn đang mở từ GitHub Pages. Hãy nhập IP NAS (VD: http://192.168.1.100:8088) hoặc mở trực tiếp từ NAS!', 'warn');
+        return;
+      }
+      $('set-nas-url').value = location.origin;
+      $('set-cloud-enabled').checked = true;
+      $('set-cloud-primary').value = 'nas';
+      toast('⚡ Đã tự điền địa chỉ NAS: ' + location.origin, 'success');
+    };
+
+    // Triple-Cloud helper buttons
     $('btn-copy-sb-sql').onclick = () => {
       if (Cloud && navigator.clipboard) {
         navigator.clipboard.writeText(Cloud.SUPABASE_SETUP_SQL).then(() => toast('📋 Đã copy SQL! Dán vào Supabase → SQL Editor → Run.', 'success'));
@@ -1924,24 +1940,26 @@
     };
     $('btn-test-cloud').onclick = async () => {
       if (!Cloud) return;
-      // Save draft cloud fields first so test uses latest typed values
       const s = Store.getState().settings;
       s.cloud = {
         enabled: $('set-cloud-enabled').checked,
         storeId: $('set-cloud-store').value.trim() || 'quan-cafe-01',
-        primary: $('set-cloud-primary').value || 'supabase',
+        primary: $('set-cloud-primary').value || 'nas',
         dualWrite: $('set-cloud-dual').checked,
+        nasUrl: $('set-nas-url').value.trim(),
+        nasSecret: $('set-nas-secret').value.trim(),
         supabaseUrl: $('set-sb-url').value.trim(),
         supabaseKey: $('set-sb-key').value.trim(),
         firebaseUrl: $('set-fb-url').value.trim(),
         firebaseSecret: $('set-fb-secret').value.trim()
       };
       Store.saveState(true);
-      $('cloud-test-output').textContent = '⏳ Đang kiểm tra kết nối Supabase & Firebase...';
+      $('cloud-test-output').textContent = '⏳ Đang kiểm tra Synology NAS, Supabase & Firebase...';
       const r = await Cloud.testConnections();
       $('cloud-test-output').innerHTML =
-        `<div>Supabase: <span style="color:${r.supabase.ok ? '#047857' : '#C2410C'}">${esc(r.supabase.message)}</span></div>` +
-        `<div>Firebase: <span style="color:${r.firebase.ok ? '#047857' : '#C2410C'}">${esc(r.firebase.message)}</span></div>`;
+        `<div>🖥️ Synology NAS: <span style="color:${r.nas.ok ? '#047857' : '#C2410C'}">${esc(r.nas.message)}</span></div>` +
+        `<div>1️⃣ Supabase: <span style="color:${r.supabase.ok ? '#047857' : '#C2410C'}">${esc(r.supabase.message)}</span></div>` +
+        `<div>2️⃣ Firebase: <span style="color:${r.firebase.ok ? '#047857' : '#C2410C'}">${esc(r.firebase.message)}</span></div>`;
       renderCloudStatusPill();
     };
     $('btn-copy-pairing').onclick = () => {

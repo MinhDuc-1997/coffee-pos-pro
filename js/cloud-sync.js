@@ -43,8 +43,9 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
   let listeners = [];
 
   const status = {
-    mode: 'OFFLINE', // OFFLINE | DUAL_OK | SUPABASE_ONLY | FIREBASE_ONLY | FAILOVER_SUPABASE | FAILOVER_FIREBASE | ERROR
+    mode: 'OFFLINE', // OFFLINE | MULTI_OK | NAS_ONLY | SUPABASE_ONLY | FIREBASE_ONLY | FAILOVER | ERROR
     activeProvider: null,
+    nasOk: null,
     supabaseOk: null,
     firebaseOk: null,
     lastSyncAt: 0,
@@ -100,8 +101,10 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     return {
       enabled: Boolean(c.enabled),
       storeId: String(c.storeId || 'quan-cafe-01').trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'quan-cafe-01',
-      primary: c.primary || 'supabase', // 'supabase' | 'firebase'
+      primary: c.primary || 'nas', // 'nas' | 'supabase' | 'firebase'
       dualWrite: c.dualWrite !== false,
+      nasUrl: String(c.nasUrl || '').trim().replace(/\/+$/, ''),
+      nasSecret: String(c.nasSecret || '').trim(),
       supabaseUrl: String(c.supabaseUrl || '').trim().replace(/\/+$/, ''),
       supabaseKey: String(c.supabaseKey || '').trim(),
       firebaseUrl: String(c.firebaseUrl || '').trim().replace(/\/+$/, ''),
@@ -109,8 +112,73 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     };
   }
 
+  function hasNas(cfg) { return Boolean(cfg.nasUrl); }
   function hasSupabase(cfg) { return Boolean(cfg.supabaseUrl && cfg.supabaseKey); }
   function hasFirebase(cfg) { return Boolean(cfg.firebaseUrl); }
+
+  // ==================== SYNOLOGY NAS ADAPTER (Node/Docker OR PHP Web Station) ====================
+  function nasHeaders(cfg) {
+    const h = { 'Content-Type': 'application/json' };
+    if (cfg.nasSecret) h['X-NAS-Secret'] = cfg.nasSecret;
+    return h;
+  }
+
+  function isNasPhp(cfg) { return /\.php(\?|$)/i.test(cfg.nasUrl); }
+
+  function nasSyncEndpoint(cfg) {
+    const sid = encodeURIComponent(cfg.storeId);
+    if (isNasPhp(cfg)) {
+      const sep = cfg.nasUrl.includes('?') ? '&' : '?';
+      return `${cfg.nasUrl}${sep}action=sync&store=${sid}`;
+    }
+    return `${cfg.nasUrl}/api/sync/${sid}`;
+  }
+
+  function nasPrintEndpoint(cfg, jobId) {
+    const sid = encodeURIComponent(cfg.storeId);
+    if (isNasPhp(cfg)) {
+      const sep = cfg.nasUrl.includes('?') ? '&' : '?';
+      return `${cfg.nasUrl}${sep}action=print&store=${sid}` + (jobId ? `&id=${encodeURIComponent(jobId)}` : '');
+    }
+    return `${cfg.nasUrl}/api/print-queue/${sid}` + (jobId ? `/${encodeURIComponent(jobId)}` : '');
+  }
+
+  async function nasPullState(cfg) {
+    const res = await fetchWithTimeout(nasSyncEndpoint(cfg), { method: 'GET', headers: nasHeaders(cfg) }, 4000);
+    if (!res.ok) throw new Error(`NAS HTTP ${res.status}`);
+    return await res.json();
+  }
+
+  async function nasPushState(cfg, payload) {
+    const res = await fetchWithTimeout(nasSyncEndpoint(cfg), {
+      method: 'PUT',
+      headers: nasHeaders(cfg),
+      body: JSON.stringify(payload)
+    }, 4500);
+    if (!res.ok) throw new Error(`NAS Push HTTP ${res.status}`);
+    return true;
+  }
+
+  async function nasPushPrintJob(cfg, job) {
+    const res = await fetchWithTimeout(nasPrintEndpoint(cfg), {
+      method: 'POST',
+      headers: nasHeaders(cfg),
+      body: JSON.stringify(job)
+    }, 4000);
+    if (!res.ok) throw new Error(`NAS Print HTTP ${res.status}`);
+    return true;
+  }
+
+  async function nasPullPrintJobs(cfg) {
+    const res = await fetchWithTimeout(nasPrintEndpoint(cfg), { method: 'GET', headers: nasHeaders(cfg) }, 4000);
+    if (!res.ok) throw new Error(`NAS Print Pull HTTP ${res.status}`);
+    const arr = await res.json();
+    return Array.isArray(arr) ? arr : [];
+  }
+
+  async function nasDeletePrintJob(cfg, jobId) {
+    await fetchWithTimeout(nasPrintEndpoint(cfg, jobId), { method: 'DELETE', headers: nasHeaders(cfg) }, 3000).catch(() => {});
+  }
 
   async function fetchWithTimeout(url, options, timeoutMs) {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -233,50 +301,87 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     await fetchWithTimeout(fbUrl(cfg, `printQueue/${encodeURIComponent(jobId)}`), { method: 'DELETE' }).catch(() => {});
   }
 
-  // ==================== DUAL-CLOUD FAILOVER ORCHESTRATOR ====================
+  // ==================== TRIPLE-BACKEND FAILOVER ORCHESTRATOR (NAS + SUPABASE + FIREBASE) ====================
   function getOrderedProviders(cfg) {
-    const list = [];
-    const sb = hasSupabase(cfg);
-    const fb = hasFirebase(cfg);
-    if (cfg.primary === 'firebase') {
-      if (fb) list.push('firebase');
-      if (sb) list.push('supabase');
-    } else {
-      if (sb) list.push('supabase');
-      if (fb) list.push('firebase');
-    }
-    return list;
+    const avail = {
+      nas: hasNas(cfg),
+      supabase: hasSupabase(cfg),
+      firebase: hasFirebase(cfg)
+    };
+    const order = cfg.primary === 'firebase'
+      ? ['firebase', 'nas', 'supabase']
+      : (cfg.primary === 'supabase' ? ['supabase', 'nas', 'firebase'] : ['nas', 'supabase', 'firebase']);
+    return order.filter((p) => avail[p]);
+  }
+
+  function setProviderHealth(p, ok) {
+    if (p === 'nas') status.nasOk = ok;
+    else if (p === 'supabase') status.supabaseOk = ok;
+    else if (p === 'firebase') status.firebaseOk = ok;
+  }
+
+  function isProviderOk(p) {
+    if (p === 'nas') return Boolean(status.nasOk);
+    if (p === 'supabase') return Boolean(status.supabaseOk);
+    if (p === 'firebase') return Boolean(status.firebaseOk);
+    return false;
   }
 
   function updateStatusMode(cfg) {
-    const sb = hasSupabase(cfg);
-    const fb = hasFirebase(cfg);
-    if (!cfg.enabled || (!sb && !fb)) {
+    const providers = getOrderedProviders(cfg);
+    if (!cfg.enabled || providers.length === 0) {
       status.mode = 'OFFLINE';
       status.activeProvider = null;
       return;
     }
-    if (sb && fb) {
-      if (status.supabaseOk && status.firebaseOk) {
-        status.mode = 'DUAL_OK';
-        status.activeProvider = cfg.primary;
-      } else if (status.supabaseOk && !status.firebaseOk) {
-        status.mode = cfg.primary === 'firebase' ? 'FAILOVER_SUPABASE' : 'SUPABASE_ONLY';
-        status.activeProvider = 'supabase';
-      } else if (!status.supabaseOk && status.firebaseOk) {
-        status.mode = cfg.primary === 'supabase' ? 'FAILOVER_FIREBASE' : 'FIREBASE_ONLY';
-        status.activeProvider = 'firebase';
-      } else {
-        status.mode = 'ERROR';
-        status.activeProvider = null;
-      }
-    } else if (sb) {
-      status.mode = status.supabaseOk ? 'SUPABASE_ONLY' : 'ERROR';
-      status.activeProvider = status.supabaseOk ? 'supabase' : null;
-    } else {
-      status.mode = status.firebaseOk ? 'FIREBASE_ONLY' : 'ERROR';
-      status.activeProvider = status.firebaseOk ? 'firebase' : null;
+    const okList = providers.filter(isProviderOk);
+    if (okList.length === 0) {
+      status.mode = 'ERROR';
+      status.activeProvider = null;
+      return;
     }
+    status.activeProvider = okList[0];
+    if (okList.length >= 2) {
+      status.mode = 'MULTI_OK';
+    } else if (okList[0] !== providers[0]) {
+      status.mode = 'FAILOVER';
+    } else if (okList[0] === 'nas') {
+      status.mode = 'NAS_ONLY';
+    } else if (okList[0] === 'supabase') {
+      status.mode = 'SUPABASE_ONLY';
+    } else {
+      status.mode = 'FIREBASE_ONLY';
+    }
+  }
+
+  async function pushToProvider(p, cfg, snapshot) {
+    if (p === 'nas') return nasPushState(cfg, snapshot);
+    if (p === 'supabase') return sbPushState(cfg, snapshot);
+    return fbPushState(cfg, snapshot);
+  }
+
+  async function pullFromProvider(p, cfg) {
+    if (p === 'nas') return nasPullState(cfg);
+    if (p === 'supabase') return sbPullState(cfg);
+    return fbPullState(cfg);
+  }
+
+  async function pushPrintToProvider(p, cfg, job) {
+    if (p === 'nas') return nasPushPrintJob(cfg, job);
+    if (p === 'supabase') return sbPushPrintJob(cfg, job);
+    return fbPushPrintJob(cfg, job);
+  }
+
+  async function pullPrintsFromProvider(p, cfg) {
+    if (p === 'nas') return nasPullPrintJobs(cfg);
+    if (p === 'supabase') return sbPullPrintJobs(cfg);
+    return fbPullPrintJobs(cfg);
+  }
+
+  function deletePrintFromAll(cfg, jobId) {
+    if (hasNas(cfg)) nasDeletePrintJob(cfg, jobId);
+    if (hasSupabase(cfg)) sbDeletePrintJob(cfg, jobId);
+    if (hasFirebase(cfg)) fbDeletePrintJob(cfg, jobId);
   }
 
   // Build cloud-safe snapshot (strips local device role/printMode so each device stays independent!)
@@ -302,40 +407,30 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     let lastErr = '';
 
     const targets = cfg.dualWrite ? providers : [providers[0]];
-    const tasks = targets.map(async (p) => {
+    await Promise.all(targets.map(async (p) => {
       try {
-        if (p === 'supabase') {
-          await sbPushState(cfg, snapshot);
-          status.supabaseOk = true;
-        } else {
-          await fbPushState(cfg, snapshot);
-          status.firebaseOk = true;
-        }
+        await pushToProvider(p, cfg, snapshot);
+        setProviderHealth(p, true);
         anyOk = true;
       } catch (err) {
-        if (p === 'supabase') status.supabaseOk = false;
-        else status.firebaseOk = false;
+        setProviderHealth(p, false);
         lastErr = err.message || String(err);
       }
-    });
-    await Promise.all(tasks);
+    }));
 
-    // If single-write primary failed and backup exists -> automatic failover write!
+    // Automatic failover if single-write primary failed
     if (!anyOk && !cfg.dualWrite && providers.length > 1) {
-      const backup = providers[1];
-      try {
-        if (backup === 'supabase') {
-          await sbPushState(cfg, snapshot);
-          status.supabaseOk = true;
-        } else {
-          await fbPushState(cfg, snapshot);
-          status.firebaseOk = true;
+      for (let i = 1; i < providers.length; i++) {
+        const bp = providers[i];
+        try {
+          await pushToProvider(bp, cfg, snapshot);
+          setProviderHealth(bp, true);
+          anyOk = true;
+          break;
+        } catch (err) {
+          setProviderHealth(bp, false);
+          lastErr = err.message || String(err);
         }
-        anyOk = true;
-      } catch (err) {
-        if (backup === 'supabase') status.supabaseOk = false;
-        else status.firebaseOk = false;
-        lastErr = err.message || String(err);
       }
     }
 
@@ -361,17 +456,14 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     try {
       for (const p of providers) {
         try {
-          const data = p === 'supabase' ? await sbPullState(cfg) : await fbPullState(cfg);
-          if (p === 'supabase') status.supabaseOk = true;
-          else status.firebaseOk = true;
+          const data = await pullFromProvider(p, cfg);
+          setProviderHealth(p, true);
           if (data && (!remoteData || (data.updatedAt || 0) > (remoteData.updatedAt || 0))) {
             remoteData = data;
           }
-          // If primary succeeded and we got data, no need to wait unless checking dual health
           if (remoteData && !cfg.dualWrite) break;
         } catch (err) {
-          if (p === 'supabase') status.supabaseOk = false;
-          else status.firebaseOk = false;
+          setProviderHealth(p, false);
           lastErr = err.message || String(err);
         }
       }
@@ -383,7 +475,7 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
         updateStatusMode(cfg);
         notify(changed ? 'remote-changed' : 'pull');
       } else {
-        if (status.supabaseOk || status.firebaseOk) {
+        if (providers.some(isProviderOk)) {
           status.lastSyncAt = Date.now();
           status.lastError = '';
         } else {
@@ -393,7 +485,6 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
         notify('pull');
       }
 
-      // If this device is the Counter Print Station, poll remote print jobs!
       if (deviceCfg.isPrintStation) {
         await checkRemotePrintQueue(cfg, providers);
       }
@@ -407,7 +498,7 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     const collected = [];
     for (const p of providers) {
       try {
-        const jobs = p === 'supabase' ? await sbPullPrintJobs(cfg) : await fbPullPrintJobs(cfg);
+        const jobs = await pullPrintsFromProvider(p, cfg);
         for (const j of jobs) {
           if (j && j.id && !printedJobIds.has(j.id) && j.fromDeviceId !== deviceCfg.deviceId) {
             collected.push({ provider: p, job: j });
@@ -423,7 +514,6 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
       seen.add(job.id);
       markJobPrinted(job.id);
 
-      // Execute print on this Counter Print Station!
       const st = global.PosStore.getState();
       try {
         if (job.jobType === 'BAR_TICKET') {
@@ -436,9 +526,7 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
         notify({ type: 'remote-printed', job });
       } catch (e) {}
 
-      // Clean up from both providers
-      if (hasSupabase(cfg)) sbDeletePrintJob(cfg, job.id);
-      if (hasFirebase(cfg)) fbDeletePrintJob(cfg, job.id);
+      deletePrintFromAll(cfg, job.id);
     }
   }
 
@@ -459,8 +547,7 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     let sent = false;
     for (const p of providers) {
       try {
-        if (p === 'supabase') await sbPushPrintJob(cfg, job);
-        else await fbPushPrintJob(cfg, job);
+        await pushPrintToProvider(p, cfg, job);
         sent = true;
         if (!cfg.dualWrite) break;
       } catch (e) {}
@@ -476,31 +563,21 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
   async function testConnections() {
     const cfg = getCloudCfg();
     const result = {
+      nas: { configured: hasNas(cfg), ok: false, message: 'Chưa điền URL NAS' },
       supabase: { configured: hasSupabase(cfg), ok: false, message: 'Chưa điền URL/Key' },
       firebase: { configured: hasFirebase(cfg), ok: false, message: 'Chưa điền URL' }
     };
 
-    if (result.supabase.configured) {
+    for (const p of ['nas', 'supabase', 'firebase']) {
+      if (!result[p].configured) continue;
       try {
-        await sbPullState(cfg);
-        result.supabase.ok = true;
-        result.supabase.message = 'Kết nối Supabase thành công!';
-        status.supabaseOk = true;
+        await pullFromProvider(p, cfg);
+        result[p].ok = true;
+        result[p].message = p === 'nas' ? 'Kết nối Synology NAS thành công!' : (p === 'supabase' ? 'Kết nối Supabase thành công!' : 'Kết nối Firebase thành công!');
+        setProviderHealth(p, true);
       } catch (err) {
-        result.supabase.message = 'Lỗi Supabase: ' + (err.message || err);
-        status.supabaseOk = false;
-      }
-    }
-
-    if (result.firebase.configured) {
-      try {
-        await fbPullState(cfg);
-        result.firebase.ok = true;
-        result.firebase.message = 'Kết nối Firebase thành công!';
-        status.firebaseOk = true;
-      } catch (err) {
-        result.firebase.message = 'Lỗi Firebase: ' + (err.message || err);
-        status.firebaseOk = false;
+        result[p].message = 'Lỗi: ' + (err.message || err);
+        setProviderHealth(p, false);
       }
     }
 
@@ -543,6 +620,8 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
       s: cfg.storeId,
       p: cfg.primary,
       d: cfg.dualWrite,
+      nu: cfg.nasUrl,
+      ns: cfg.nasSecret,
       su: cfg.supabaseUrl,
       sk: cfg.supabaseKey,
       fu: cfg.firebaseUrl,
@@ -559,8 +638,10 @@ create policy "pos_print_queue_all" on public.pos_print_queue for all using (tru
     return {
       enabled: true,
       storeId: obj.s || 'quan-cafe-01',
-      primary: obj.p || 'supabase',
+      primary: obj.p || 'nas',
       dualWrite: obj.d !== false,
+      nasUrl: obj.nu || '',
+      nasSecret: obj.ns || '',
       supabaseUrl: obj.su || '',
       supabaseKey: obj.sk || '',
       firebaseUrl: obj.fu || '',

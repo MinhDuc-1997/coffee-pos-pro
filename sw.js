@@ -1,4 +1,4 @@
-const CACHE_NAME = 'coffee-pos-pro-v11';
+const CACHE_NAME = 'coffee-pos-pro-v12';
 const ASSETS = [
   './',
   './index.html',

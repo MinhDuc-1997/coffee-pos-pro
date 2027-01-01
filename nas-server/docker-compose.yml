@@ -1,0 +1,19 @@
+services:
+  coffee-pos:
+    image: node:20-alpine
+    container_name: coffee-pos-pro
+    restart: unless-stopped
+    working_dir: /app
+    command: node /app/nas-server/server.js
+    ports:
+      - "8088:8088"
+    environment:
+      - PORT=8088
+      - DATA_DIR=/data
+      # Tùy chọn: đặt mã bí mật truy cập NAS (để trống nếu chỉ chạy mạng LAN nội bộ)
+      - NAS_SECRET=
+    volumes:
+      # Thư mục gốc coffee-pos-pro (tự ánh xạ từ thư mục cha của nas-server)
+      - ..:/app:ro
+      # Thư mục lưu đơn hàng, doanh thu & bản sao lưu từng ngày bền vững trên ổ cứng NAS
+      - ./data:/data
