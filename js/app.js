@@ -841,6 +841,14 @@
 
     openOrderSuccessModal(order);
     renderAll();
+
+    // Auto-print bill immediately on Cash / VietQR / Card checkout (no extra tap needed!)
+    if (state.settings.autoPrintBill !== false) {
+      toast(`✅ ${order.displayNo} đã thanh toán — Đang tự động in hóa đơn!`, 'success');
+      Printer.printOrderReceipt(order, state.settings);
+    } else {
+      toast(`✅ ${order.displayNo} đã thanh toán thành công!`, 'success');
+    }
   }
 
   function openOrderSuccessModal(order) {
@@ -1181,6 +1189,7 @@
     $('set-vat').value = String(s.vatPercent);
     $('set-paper').value = s.paperWidth;
     $('set-print-mode').value = s.printMode;
+    if ($('set-auto-print')) $('set-auto-print').checked = s.autoPrintBill !== false;
 
     const bankSel = $('set-bank-bin');
     bankSel.innerHTML = QR.VN_BANKS.map((b) => `<option value="${b.bin}" ${s.vietqr.bankBin === b.bin ? 'selected' : ''}>${b.code} — ${b.name} (${b.bin})</option>`).join('');
@@ -1781,6 +1790,7 @@
       s.vatPercent = Number($('set-vat').value) || 0;
       s.paperWidth = $('set-paper').value;
       s.printMode = $('set-print-mode').value;
+      if ($('set-auto-print')) s.autoPrintBill = $('set-auto-print').checked;
       const bank = QR.VN_BANKS.find((b) => b.bin === $('set-bank-bin').value);
       s.vietqr = {
         bankBin: $('set-bank-bin').value,

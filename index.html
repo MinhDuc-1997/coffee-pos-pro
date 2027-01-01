@@ -410,6 +410,10 @@
                 </select>
               </div>
             </div>
+            <label style="display:flex;align-items:center;gap:10px;margin-top:14px;font-weight:700;cursor:pointer">
+              <input id="set-auto-print" type="checkbox" checked style="width:20px;height:20px" />
+              <span>🖨️ Tự động in hóa đơn ngay khi bấm thanh toán (Tiền mặt / VietQR / Thẻ)</span>
+            </label>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
               <button class="btn btn-secondary btn-sm" id="btn-backup-json">💾 Sao lưu toàn bộ dữ liệu (JSON)</button>
               <button class="btn btn-secondary btn-sm" id="btn-restore-json">📂 Khôi phục từ file JSON</button>
@@ -505,7 +509,7 @@
         <h3 style="margin:0;font-size:20px;font-weight:900" id="suc-order-no">#001 — Thanh toán thành công</h3>
         <div style="font-size:15px;font-weight:700;color:#047857" id="suc-change-note"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:8px">
-          <button class="btn btn-secondary" id="suc-print-bill">🖨 In Hóa đơn</button>
+          <button class="btn btn-secondary" id="suc-print-bill">🖨 In lại Hóa đơn</button>
           <button class="btn btn-secondary" id="suc-print-stickers">🏷 In Tem ly (50x30)</button>
           <button class="btn btn-secondary" id="suc-print-bar" style="grid-column:1/-1">🔔 In Phiếu pha chế (Bar)</button>
           <button class="btn btn-primary" id="suc-new-order" style="grid-column:1/-1">➕ Lên đơn mới ngay</button>
