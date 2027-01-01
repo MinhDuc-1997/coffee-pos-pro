@@ -1692,9 +1692,6 @@
     $('suc-print-stickers').onclick = () => {
       if (ui.lastPaidOrder) Printer.printCupStickers(ui.lastPaidOrder);
     };
-    $('suc-print-bar').onclick = () => {
-      if (ui.lastPaidOrder) Printer.printBarTicket(ui.lastPaidOrder, Store.getState().settings);
-    };
     $('suc-new-order').onclick = () => {
       $('modal-success').classList.remove('open');
     };
