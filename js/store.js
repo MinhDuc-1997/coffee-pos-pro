@@ -154,6 +154,16 @@
           answer: '',
           ownerEmail: ''
         },
+        cloud: {
+          enabled: false,
+          storeId: 'quan-cafe-01',
+          primary: 'supabase', // 'supabase' | 'firebase'
+          dualWrite: true,
+          supabaseUrl: '',
+          supabaseKey: '',
+          firebaseUrl: '',
+          firebaseSecret: ''
+        },
         vietqr: {
           bankBin: '970422',
           bankName: 'MB Bank',
@@ -178,7 +188,8 @@
       orders: [], // completed or voided orders
       auditLogs: [], // [{ id, at, action, staff, orderCode, reason }]
       recoveryFailCount: 0,
-      recoveryLockUntil: 0
+      recoveryLockUntil: 0,
+      updatedAt: Date.now()
     };
   }
 
@@ -202,6 +213,10 @@
           recovery: {
             ...base.settings.recovery,
             ...((parsed.settings && parsed.settings.recovery) || {})
+          },
+          cloud: {
+            ...base.settings.cloud,
+            ...((parsed.settings && parsed.settings.cloud) || {})
           },
           vietqr: { ...base.settings.vietqr, ...((parsed.settings && parsed.settings.vietqr) || {}) }
         }
@@ -236,12 +251,112 @@
     }
   }
 
-  function saveState() {
+  function saveState(skipCloudPush) {
+    state.updatedAt = Date.now();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       console.error('Failed to persist POS state:', e);
     }
+    if (!skipCloudPush && global.PosCloudSync && typeof global.PosCloudSync.schedulePush === 'function') {
+      global.PosCloudSync.schedulePush();
+    }
+  }
+
+  // Conflict-free merge for multi-device sync (preserves local device role & printer settings!)
+  function mergeRemoteState(remote) {
+    if (!remote || typeof remote !== 'object') return false;
+    const prevUpdated = state.updatedAt || 0;
+    let changed = false;
+
+    // 1. Union-merge orders by id (never lose an order from another device)
+    if (Array.isArray(remote.orders)) {
+      const byId = new Map();
+      for (const o of state.orders) byId.set(o.id, o);
+      for (const ro of remote.orders) {
+        const local = byId.get(ro.id);
+        if (!local) {
+          byId.set(ro.id, ro);
+          changed = true;
+        } else if (ro.status === 'VOIDED' && local.status !== 'VOIDED') {
+          byId.set(ro.id, ro);
+          changed = true;
+        }
+      }
+      state.orders = Array.from(byId.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    }
+
+    // 2. Union-merge auditLogs by id
+    if (Array.isArray(remote.auditLogs)) {
+      const byId = new Map();
+      for (const a of state.auditLogs) byId.set(a.id, a);
+      for (const ra of remote.auditLogs) {
+        if (!byId.has(ra.id)) { byId.set(ra.id, ra); changed = true; }
+      }
+      state.auditLogs = Array.from(byId.values()).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 500);
+    }
+
+    // 3. Per-table smart merge for open tableCarts (phone ordering Bàn 03 + POS ordering Bàn 05 both stay!)
+    if (remote.tableCarts && typeof remote.tableCarts === 'object') {
+      const allTableIds = new Set([...Object.keys(state.tableCarts || {}), ...Object.keys(remote.tableCarts)]);
+      const remoteNewer = (remote.updatedAt || 0) > prevUpdated;
+      for (const tid of allTableIds) {
+        const lt = state.tableCarts[tid];
+        const rt = remote.tableCarts[tid];
+        if (!lt && rt && rt.items && rt.items.length > 0) {
+          state.tableCarts[tid] = rt;
+          changed = true;
+        } else if (lt && !rt && remoteNewer) {
+          // Table was paid/cleared on another device
+          delete state.tableCarts[tid];
+          changed = true;
+        } else if (lt && rt) {
+          const lts = lt.updatedAt || lt.openedAt || 0;
+          const rts = rt.updatedAt || rt.openedAt || 0;
+          if (rts > lts) {
+            state.tableCarts[tid] = rt;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    // 4. Daily sequence takes max for today
+    if (remote.dailySeq && remote.dailySeq.date === todayKey()) {
+      if (!state.dailySeq || state.dailySeq.date !== todayKey() || remote.dailySeq.seq > state.dailySeq.seq) {
+        state.dailySeq = { ...remote.dailySeq };
+        changed = true;
+      }
+    }
+
+    // 5. Products, staffList, shifts, and shared settings follow newer snapshot
+    if ((remote.updatedAt || 0) > prevUpdated) {
+      if (Array.isArray(remote.products) && remote.products.length) state.products = remote.products;
+      if (Array.isArray(remote.staffList) && remote.staffList.length) state.staffList = remote.staffList;
+      if (Array.isArray(remote.parkedOrders)) state.parkedOrders = remote.parkedOrders;
+      if (remote.activeShift !== undefined) state.activeShift = remote.activeShift;
+      if (Array.isArray(remote.closedShifts)) state.closedShifts = remote.closedShifts;
+      if (remote.settings) {
+        // Keep THIS device's own printer mode, paper width, and cloud credentials intact
+        const keepPrintMode = state.settings.printMode;
+        const keepPaper = state.settings.paperWidth;
+        const keepCloud = state.settings.cloud;
+        state.settings = {
+          ...state.settings,
+          ...remote.settings,
+          printMode: keepPrintMode,
+          paperWidth: keepPaper,
+          cloud: keepCloud
+        };
+      }
+      state.updatedAt = remote.updatedAt;
+      changed = true;
+    }
+
+    if (changed) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+    return changed;
   }
 
   function computeTotals(items, discountType, discountValue, vatPercent) {
@@ -618,6 +733,7 @@
   global.PosStore = {
     getState: () => state,
     saveState,
+    mergeRemoteState,
     todayKey,
     uuid,
     formatVnd,

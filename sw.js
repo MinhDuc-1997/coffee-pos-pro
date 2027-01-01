@@ -1,4 +1,4 @@
-const CACHE_NAME = 'coffee-pos-pro-v10';
+const CACHE_NAME = 'coffee-pos-pro-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/qr-vietqr.js',
   './js/store.js',
   './js/printer.js',
+  './js/cloud-sync.js',
   './js/app.js'
 ];
 

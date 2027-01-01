@@ -8,6 +8,7 @@
   const Store = window.PosStore;
   const Printer = window.PosPrinter;
   const QR = window.VietQR;
+  const Cloud = window.PosCloudSync;
 
   const QUICK_ITEM_NOTES = [
     'Ít ngọt',
@@ -79,6 +80,8 @@
       const c = state.tableCarts[ui.activeTableId];
       if (c && c.items.length === 0) {
         delete state.tableCarts[ui.activeTableId];
+      } else if (c) {
+        c.updatedAt = Date.now();
       }
       Store.saveState();
     }
@@ -236,6 +239,36 @@
         roleBtn.className = 'top-pill-btn role-staff';
         roleBtn.innerHTML = `👤 ${esc(user.name)} 🔒`;
       }
+    }
+
+    renderCloudStatusPill();
+  }
+
+  function renderCloudStatusPill() {
+    const btn = $('btn-cloud-status');
+    if (!btn || !Cloud) return;
+    const st = Cloud.getStatus();
+    if (st.mode === 'DUAL_OK') {
+      btn.className = 'top-pill-btn shift-open';
+      btn.innerHTML = '🟢 Cloud Kép';
+    } else if (st.mode === 'SUPABASE_ONLY') {
+      btn.className = 'top-pill-btn shift-open';
+      btn.innerHTML = '🟢 Supabase';
+    } else if (st.mode === 'FIREBASE_ONLY') {
+      btn.className = 'top-pill-btn shift-open';
+      btn.innerHTML = '🟢 Firebase';
+    } else if (st.mode === 'FAILOVER_FIREBASE') {
+      btn.className = 'top-pill-btn shift-closed';
+      btn.innerHTML = '🟡 Dự phòng FB';
+    } else if (st.mode === 'FAILOVER_SUPABASE') {
+      btn.className = 'top-pill-btn shift-closed';
+      btn.innerHTML = '🟡 Dự phòng SB';
+    } else if (st.mode === 'ERROR') {
+      btn.className = 'top-pill-btn shift-closed';
+      btn.innerHTML = '🔴 Lỗi Cloud';
+    } else {
+      btn.className = 'top-pill-btn';
+      btn.innerHTML = '⚪ Lưu máy';
     }
   }
 
@@ -690,14 +723,7 @@
       ? (getActiveTableName() || 'TẠI BÀN')
       : (ui.orderType === 'DELIVERY' ? 'GIAO HÀNG' : 'MANG ĐI');
 
-    toast(
-      isAddon
-        ? `Đã báo pha chế thêm (${cupCount} ly mới)!`
-        : (isReprint ? `Đang in lại phiếu báo pha chế (${cupCount} ly)` : `Đã báo quầy pha chế (${cupCount} ly)!`),
-      'success'
-    );
-
-    Printer.printBarTicket({
+    const barOrderPayload = {
       displayNo: labelNo,
       orderType: ui.orderType,
       tableName: getActiveTableName(),
@@ -705,7 +731,24 @@
       items: itemsToPrint,
       cupCount,
       createdAt: Date.now()
-    }, state.settings, { isAddon, isReprint });
+    };
+
+    if (Cloud && Cloud.shouldRoutePrintRemotely()) {
+      Cloud.enqueueRemotePrint('BAR_TICKET', barOrderPayload, { isAddon, isReprint }).then((ok) => {
+        toast(ok ? `📡 Đã gửi lệnh Báo pha chế (${cupCount} ly) về máy POS tại quầy!` : '⚠️ Không gửi được lệnh in Cloud — đang in trực tiếp', ok ? 'success' : 'warn');
+        if (!ok) Printer.printBarTicket(barOrderPayload, state.settings, { isAddon, isReprint });
+      });
+      return;
+    }
+
+    toast(
+      isAddon
+        ? `Đã báo pha chế thêm (${cupCount} ly mới)!`
+        : (isReprint ? `Đang in lại phiếu báo pha chế (${cupCount} ly)` : `Đã báo quầy pha chế (${cupCount} ly)!`),
+      'success'
+    );
+
+    Printer.printBarTicket(barOrderPayload, state.settings, { isAddon, isReprint });
   }
 
   // ==================== PER-ITEM NOTE MODAL (WORKS FOR ALL ITEMS & ROLES) ====================
@@ -898,8 +941,14 @@
 
     // Auto-print bill immediately on Cash / VietQR / Card checkout (no extra tap needed!)
     if (state.settings.autoPrintBill !== false) {
-      toast(`✅ ${order.displayNo} đã thanh toán — Đang tự động in hóa đơn!`, 'success');
-      Printer.printOrderReceipt(order, state.settings);
+      if (Cloud && Cloud.shouldRoutePrintRemotely()) {
+        Cloud.enqueueRemotePrint('RECEIPT', order, {}).then((ok) => {
+          toast(ok ? `✅ ${order.displayNo} đã thanh toán & gửi lệnh in về máy POS tại quầy!` : `✅ ${order.displayNo} đã thanh toán!`, 'success');
+        });
+      } else {
+        toast(`✅ ${order.displayNo} đã thanh toán — Đang tự động in hóa đơn!`, 'success');
+        Printer.printOrderReceipt(order, state.settings);
+      }
     } else {
       toast(`✅ ${order.displayNo} đã thanh toán thành công!`, 'success');
     }
@@ -1249,6 +1298,22 @@
     bankSel.innerHTML = QR.VN_BANKS.map((b) => `<option value="${b.bin}" ${s.vietqr.bankBin === b.bin ? 'selected' : ''}>${b.code} — ${b.name} (${b.bin})</option>`).join('');
     $('set-acc-no').value = s.vietqr.accountNo;
     $('set-acc-name').value = s.vietqr.accountName;
+
+    // Cloud Sync fields (Dual Supabase + Firebase)
+    const cl = s.cloud || {};
+    $('set-cloud-enabled').checked = Boolean(cl.enabled);
+    $('set-cloud-store').value = cl.storeId || 'quan-cafe-01';
+    $('set-cloud-primary').value = cl.primary || 'supabase';
+    $('set-cloud-dual').checked = cl.dualWrite !== false;
+    $('set-sb-url').value = cl.supabaseUrl || '';
+    $('set-sb-key').value = cl.supabaseKey || '';
+    $('set-fb-url').value = cl.firebaseUrl || '';
+    $('set-fb-secret').value = cl.firebaseSecret || '';
+    if (Cloud) {
+      const dev = Cloud.getDeviceCfg();
+      $('set-dev-print-station').checked = Boolean(dev.isPrintStation);
+      $('set-dev-remote-print').checked = dev.remotePrintEnabled !== false;
+    }
 
     renderSettingsQrPreview();
   }
@@ -1608,9 +1673,7 @@
         ? ('TT' + stripAccent(tableName).replace(/[^a-z0-9]/g, '').toUpperCase().slice(0, 12))
         : 'TAMTINH';
 
-      toast(tableName ? `Đã in tạm tính ${tableName} (Chờ thanh toán)` : 'Đã in phiếu tạm tính kèm VietQR', 'success');
-
-      Printer.printOrderReceipt({
+      const provPayload = {
         displayNo: tableName ? `TẠM TÍNH • ${tableName}` : 'TẠM TÍNH',
         transferCode: transferRef,
         orderType: ui.orderType,
@@ -1620,7 +1683,18 @@
         ...totals,
         vatPercent: state.settings.vatPercent,
         createdAt: Date.now()
-      }, state.settings, { provisional: true });
+      };
+
+      if (Cloud && Cloud.shouldRoutePrintRemotely()) {
+        Cloud.enqueueRemotePrint('PROVISIONAL', provPayload, { provisional: true }).then((ok) => {
+          toast(ok ? `📡 Đã gửi lệnh In tạm tính ${tableName || ''} về máy POS tại quầy!` : 'Đang in tạm tính trực tiếp...', ok ? 'success' : 'warn');
+          if (!ok) Printer.printOrderReceipt(provPayload, state.settings, { provisional: true });
+        });
+        return;
+      }
+
+      toast(tableName ? `Đã in tạm tính ${tableName} (Chờ thanh toán)` : 'Đã in phiếu tạm tính kèm VietQR', 'success');
+      Printer.printOrderReceipt(provPayload, state.settings, { provisional: true });
     };
 
     // Pay button
@@ -1629,6 +1703,20 @@
     // Top bar actions
     $('btn-parked').onclick = openParkedModal;
     $('btn-shift-status').onclick = openShiftModal;
+    $('btn-cloud-status').onclick = () => {
+      const cfg = (Store.getState().settings || {}).cloud || {};
+      if (!cfg.enabled) {
+        if (Store.isOwner()) {
+          switchView('settings');
+          toast('Bật đồng bộ Supabase + Firebase trong mục Cài đặt để đồng bộ đa thiết bị!');
+        } else {
+          toast('⚪ Máy chưa bật đồng bộ Cloud. Nhờ Chủ quán bật trong Cài đặt.');
+        }
+        return;
+      }
+      toast('🔄 Đang đồng bộ dữ liệu Cloud ngay...');
+      if (Cloud) Cloud.pullNow().then(() => Cloud.pushNow()).then(() => { renderAll(); toast('✅ Đã đồng bộ xong!', 'success'); });
+    };
     $('btn-role-badge').onclick = openRoleModal;
     $('btn-unlock-settings').onclick = openRoleModal;
     $('btn-quick-lock-staff').onclick = openRoleModal;
@@ -1806,9 +1894,79 @@
         accountNo: $('set-acc-no').value.trim(),
         accountName: $('set-acc-name').value.trim().toUpperCase()
       };
+      s.cloud = {
+        enabled: $('set-cloud-enabled').checked,
+        storeId: $('set-cloud-store').value.trim() || 'quan-cafe-01',
+        primary: $('set-cloud-primary').value || 'supabase',
+        dualWrite: $('set-cloud-dual').checked,
+        supabaseUrl: $('set-sb-url').value.trim(),
+        supabaseKey: $('set-sb-key').value.trim(),
+        firebaseUrl: $('set-fb-url').value.trim(),
+        firebaseSecret: $('set-fb-secret').value.trim()
+      };
+      if (Cloud) {
+        Cloud.saveDeviceCfg({
+          isPrintStation: $('set-dev-print-station').checked,
+          remotePrintEnabled: $('set-dev-remote-print').checked
+        });
+      }
       Store.saveState();
+      if (Cloud) Cloud.start();
       renderAll();
-      toast('Đã lưu cài đặt hệ thống!', 'success');
+      toast('Đã lưu cài đặt hệ thống & cấu hình Cloud!', 'success');
+    };
+
+    // Dual-Cloud helper buttons
+    $('btn-copy-sb-sql').onclick = () => {
+      if (Cloud && navigator.clipboard) {
+        navigator.clipboard.writeText(Cloud.SUPABASE_SETUP_SQL).then(() => toast('📋 Đã copy SQL! Dán vào Supabase → SQL Editor → Run.', 'success'));
+      }
+    };
+    $('btn-test-cloud').onclick = async () => {
+      if (!Cloud) return;
+      // Save draft cloud fields first so test uses latest typed values
+      const s = Store.getState().settings;
+      s.cloud = {
+        enabled: $('set-cloud-enabled').checked,
+        storeId: $('set-cloud-store').value.trim() || 'quan-cafe-01',
+        primary: $('set-cloud-primary').value || 'supabase',
+        dualWrite: $('set-cloud-dual').checked,
+        supabaseUrl: $('set-sb-url').value.trim(),
+        supabaseKey: $('set-sb-key').value.trim(),
+        firebaseUrl: $('set-fb-url').value.trim(),
+        firebaseSecret: $('set-fb-secret').value.trim()
+      };
+      Store.saveState(true);
+      $('cloud-test-output').textContent = '⏳ Đang kiểm tra kết nối Supabase & Firebase...';
+      const r = await Cloud.testConnections();
+      $('cloud-test-output').innerHTML =
+        `<div>Supabase: <span style="color:${r.supabase.ok ? '#047857' : '#C2410C'}">${esc(r.supabase.message)}</span></div>` +
+        `<div>Firebase: <span style="color:${r.firebase.ok ? '#047857' : '#C2410C'}">${esc(r.firebase.message)}</span></div>`;
+      renderCloudStatusPill();
+    };
+    $('btn-copy-pairing').onclick = () => {
+      if (!Cloud) return;
+      const code = Cloud.exportPairingCode();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(code).then(() => toast('🔗 Đã copy Mã kết nối nhanh! Gửi qua Zalo rồi dán sang điện thoại khác.', 'success'));
+      } else {
+        prompt('Copy mã kết nối này sang điện thoại khác:', code);
+      }
+    };
+    $('btn-paste-pairing').onclick = () => {
+      if (!Cloud) return;
+      const raw = prompt('Dán Mã kết nối nhanh (bắt đầu bằng POSYNC:...) từ máy chủ:');
+      if (!raw) return;
+      try {
+        const parsed = Cloud.parsePairingCode(raw);
+        Store.getState().settings.cloud = parsed;
+        Store.saveState(true);
+        Cloud.start();
+        renderAll();
+        toast('✅ Đã kết nối đồng bộ Cloud thành công!', 'success');
+      } catch (err) {
+        toast('Mã kết nối không hợp lệ: ' + err.message, 'warn');
+      }
     };
 
     $('btn-copy-recovery').onclick = () => {
@@ -1928,5 +2086,16 @@
     registerServiceWorker();
     renderAll();
     syncCustomerDisplayCart();
+    if (Cloud) {
+      Cloud.onStatusChange((st, evt) => {
+        renderCloudStatusPill();
+        if (evt === 'remote-changed') {
+          renderAll();
+        } else if (evt && evt.type === 'remote-printed') {
+          toast(`🖨️ Trạm in vừa tự in lệnh từ điện thoại (${evt.job.order && evt.job.order.displayNo ? evt.job.order.displayNo : 'Đơn mới'})!`, 'success');
+        }
+      });
+      Cloud.start();
+    }
   });
 })();
