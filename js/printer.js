@@ -316,14 +316,38 @@
     triggerBrowserPrint(html, settings.paperWidth === '58mm' ? '58mm' : '80mm');
   }
 
+  function buildRecoverySlipHtml(code, settings) {
+    const widthClass = settings.paperWidth === '58mm' ? 'paper-58' : 'paper-80';
+    return `
+      <div class="receipt-doc ${widthClass}">
+        <div class="rc-center rc-store">${escHtml(settings.storeName)}</div>
+        <div class="rc-dash"></div>
+        <div class="rc-center rc-title">MÃ KHÔI PHỤC CHỦ QUÁN</div>
+        <div class="rc-center rc-small">(BẢO MẬT — CẤT VÍ / KÉT SẮT)</div>
+        <div class="rc-dash"></div>
+        <div class="rc-center" style="font-size:20px;font-weight:900;letter-spacing:2px;margin:10px 0">${escHtml(code)}</div>
+        <div class="rc-dash"></div>
+        <div class="rc-small">• Dùng mã này để đặt lại PIN Chủ quán khi quên (hoạt động 100% offline).</div>
+        <div class="rc-small">• Tuyệt đối KHÔNG để nhân viên chụp hoặc biết mã này.</div>
+        <div class="rc-center rc-small" style="margin-top:6px">In lúc: ${formatTime(Date.now())}</div>
+      </div>`;
+  }
+
+  function printRecoverySlip(code, settings) {
+    const html = buildRecoverySlipHtml(code, settings);
+    triggerBrowserPrint(html, settings.paperWidth === '58mm' ? '58mm' : '80mm');
+  }
+
   global.PosPrinter = {
     buildReceiptHtml,
     buildBarTicketHtml,
     buildCupStickersHtml,
     buildShiftReportHtml,
+    buildRecoverySlipHtml,
     printOrderReceipt,
     printBarTicket,
     printCupStickers,
-    printShiftReport
+    printShiftReport,
+    printRecoverySlip
   };
 })(typeof window !== 'undefined' ? window : globalThis);

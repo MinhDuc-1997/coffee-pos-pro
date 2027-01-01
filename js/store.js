@@ -119,6 +119,16 @@
     return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
   }
 
+  function generateRecoveryCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Exclude ambiguous 0/O/1/I
+    let part1 = '', part2 = '';
+    for (let i = 0; i < 4; i++) {
+      part1 += chars[Math.floor(Math.random() * chars.length)];
+      part2 += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return `CF-${part1}-${part2}`;
+  }
+
   function formatVnd(amount) {
     const n = Math.round(Number(amount) || 0);
     return n.toLocaleString('vi-VN') + 'đ';
@@ -140,6 +150,12 @@
         managerPin: '1234',
         strictNoItemCancel: true, // true = Staff cannot delete/reduce ANY cart item; false = lock only bar-sent items
         cashierName: 'Chủ quán',
+        recovery: {
+          code: generateRecoveryCode(),
+          question: '4 số cuối CCCD hoặc SĐT riêng của chủ quán?',
+          answer: '',
+          ownerEmail: ''
+        },
         vietqr: {
           bankBin: '970422',
           bankName: 'MB Bank',
@@ -162,7 +178,9 @@
       activeShift: null, // { id, cashierName, openedAt, openingFloat, cashIn, cashOut, cashMoves: [] }
       closedShifts: [],
       orders: [], // completed or voided orders
-      auditLogs: [] // [{ id, at, action, staff, orderCode, reason }]
+      auditLogs: [], // [{ id, at, action, staff, orderCode, reason }]
+      recoveryFailCount: 0,
+      recoveryLockUntil: 0
     };
   }
 
@@ -183,6 +201,10 @@
         settings: {
           ...base.settings,
           ...(parsed.settings || {}),
+          recovery: {
+            ...base.settings.recovery,
+            ...((parsed.settings && parsed.settings.recovery) || {})
+          },
           vietqr: { ...base.settings.vietqr, ...((parsed.settings && parsed.settings.vietqr) || {}) }
         }
       };
@@ -273,6 +295,72 @@
     addAudit('LOGIN_OWNER', 'Mở khóa tài khoản Chủ quán');
     saveState();
     return { ok: true, session: state.session };
+  }
+
+  function regenerateRecoveryCode() {
+    if (!isOwner()) return null;
+    if (!state.settings.recovery) state.settings.recovery = {};
+    state.settings.recovery.code = generateRecoveryCode();
+    addAudit('REGEN_RECOVERY_CODE', 'Chủ quán tạo Mã Khôi Phục Khẩn Cấp mới');
+    saveState();
+    return state.settings.recovery.code;
+  }
+
+  function verifyAndResetOwnerPin(params) {
+    const now = Date.now();
+    if (state.recoveryLockUntil && now < state.recoveryLockUntil) {
+      const secs = Math.ceil((state.recoveryLockUntil - now) / 1000);
+      return { ok: false, error: `Nhập sai quá nhiều lần! Vui lòng đợi ${secs} giây.` };
+    }
+
+    const method = params.method || 'code';
+    const rawInput = String(params.input || '').trim();
+    const newPin = String(params.newPin || '').replace(/\D/g, '');
+    const confirmPin = String(params.confirmPin || '').replace(/\D/g, '');
+
+    if (newPin.length < 4 || newPin.length > 8) {
+      return { ok: false, error: 'Mã PIN mới phải gồm từ 4 đến 8 chữ số!' };
+    }
+    if (newPin !== confirmPin) {
+      return { ok: false, error: 'Nhập lại mã PIN mới không khớp!' };
+    }
+
+    const rec = state.settings.recovery || {};
+    let matched = false;
+    if (method === 'code') {
+      const normIn = rawInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const normTarget = String(rec.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      matched = normIn.length >= 6 && normIn === normTarget;
+    } else if (method === 'question') {
+      const targetAns = String(rec.answer || '').trim().toLowerCase();
+      if (!targetAns) {
+        return { ok: false, error: 'Chủ quán chưa cài đặt đáp án Câu hỏi bảo mật!' };
+      }
+      matched = rawInput.toLowerCase() === targetAns;
+    }
+
+    if (!matched) {
+      state.recoveryFailCount = (state.recoveryFailCount || 0) + 1;
+      if (state.recoveryFailCount >= 5) {
+        state.recoveryLockUntil = now + 60000;
+        state.recoveryFailCount = 0;
+        addAudit('FAILED_RECOVERY_LOCK', `Khóa khôi phục PIN 60 giây do nhập sai 5 lần (${method})`);
+        saveState();
+        return { ok: false, error: 'Sai 5 lần liên tiếp! Tạm khóa khôi phục trong 60 giây và đã ghi nhật ký.' };
+      }
+      addAudit('FAILED_RECOVERY', `Thử khôi phục PIN thất bại lần ${state.recoveryFailCount}/5 (${method})`);
+      saveState();
+      return { ok: false, error: method === 'code' ? 'Mã Khôi Phục Khẩn Cấp không đúng!' : 'Đáp án câu hỏi bảo mật không đúng!' };
+    }
+
+    state.recoveryFailCount = 0;
+    state.recoveryLockUntil = 0;
+    state.settings.managerPin = newPin;
+    state.session = { role: 'OWNER', name: 'Chủ quán' };
+    state.settings.cashierName = 'Chủ quán';
+    addAudit('RESET_OWNER_PIN', `Đặt lại Mã PIN Chủ quán thành công qua ${method === 'code' ? 'Mã khôi phục' : 'Câu hỏi bảo mật'}`);
+    saveState();
+    return { ok: true };
   }
 
   function addAudit(action, reason, orderCode) {
@@ -516,6 +604,8 @@
     canModifyOrCancelItem,
     switchToStaff,
     loginOwner,
+    regenerateRecoveryCode,
+    verifyAndResetOwnerPin,
     openShift,
     addShiftCashMove,
     getShiftSummary,

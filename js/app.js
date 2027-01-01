@@ -1098,6 +1098,11 @@
     $('set-pin').value = s.managerPin;
     $('set-strict-cancel').value = s.strictNoItemCancel === false ? 'false' : 'true';
     $('set-staff-list').value = (state.staffList || []).join(', ');
+    const rec = s.recovery || {};
+    $('set-recovery-code').textContent = rec.code || '—';
+    $('set-rec-question').value = rec.question || '';
+    $('set-rec-answer').value = rec.answer || '';
+    $('set-rec-email').value = rec.ownerEmail || '';
     $('set-vat').value = String(s.vatPercent);
     $('set-paper').value = s.paperWidth;
     $('set-print-mode').value = s.printMode;
@@ -1112,9 +1117,13 @@
 
   // ==================== ROLE SWITCH & OWNER PIN NUMPAD MODAL ====================
   let pinBuffer = '';
+  let roleModalMode = 'pin'; // 'pin' | 'forgot'
+  let forgotMethod = 'code'; // 'code' | 'question'
 
   function openRoleModal() {
     pinBuffer = '';
+    roleModalMode = 'pin';
+    forgotMethod = 'code';
     renderRoleModal();
     $('modal-role').classList.add('open');
   }
@@ -1161,6 +1170,67 @@
         renderAll();
         toast(`🔒 Đã chuyển sang ${nm} (đã khóa hủy món & hủy đơn)`, 'success');
       };
+    } else if (roleModalMode === 'forgot') {
+      $('role-modal-title').textContent = '🔑 Khôi phục Mã PIN Chủ quán';
+      const rec = state.settings.recovery || {};
+      const hasQuestion = Boolean(rec.answer && rec.answer.trim());
+      body.innerHTML = `
+        <div style="font-size:13px;color:var(--text-muted);background:var(--surface-soft);padding:10px 12px;border-radius:12px;border:1px solid var(--border)">
+          Dùng <strong>Mã Khôi Phục Khẩn Cấp</strong> (đã lưu trong ví/email khi cài đặt)${hasQuestion ? ' hoặc trả lời <strong>Câu hỏi bảo mật</strong>' : ''} để đặt lại mã PIN Chủ quán mới. (Sai 5 lần sẽ tạm khóa 60 giây).
+        </div>
+        ${hasQuestion ? `
+          <div class="channel-segment" style="grid-template-columns:1fr 1fr">
+            <button type="button" class="ch-btn ${forgotMethod === 'code' ? 'active' : ''}" data-fmethod="code">🔑 Mã khôi phục</button>
+            <button type="button" class="ch-btn ${forgotMethod === 'question' ? 'active' : ''}" data-fmethod="question">❓ Câu hỏi bảo mật</button>
+          </div>` : ''}
+        ${forgotMethod === 'code' ? `
+          <div class="field">
+            <label>Nhập Mã Khôi Phục Khẩn Cấp (dạng CF-XXXX-XXXX)</label>
+            <input id="rec-input-val" type="text" placeholder="VD: CF-7K9M-2P4X" style="text-transform:uppercase;font-weight:800;letter-spacing:1px" autocomplete="off" />
+          </div>` : `
+          <div class="field">
+            <label>${esc(rec.question || 'Câu hỏi bảo mật của Chủ quán')}</label>
+            <input id="rec-input-val" type="password" placeholder="Nhập đáp án bí mật" autocomplete="off" />
+          </div>`}
+        <div class="form-grid" style="grid-template-columns:1fr 1fr">
+          <div class="field">
+            <label>Mã PIN mới (4–8 số)</label>
+            <input id="rec-new-pin" type="password" inputmode="numeric" maxlength="8" placeholder="VD: 2580" />
+          </div>
+          <div class="field">
+            <label>Nhập lại PIN mới</label>
+            <input id="rec-confirm-pin" type="password" inputmode="numeric" maxlength="8" placeholder="Nhập lại" />
+          </div>
+        </div>
+        <button type="button" class="btn btn-success" id="btn-rec-submit" style="width:100%">✅ Đặt lại PIN & Mở khóa Chủ quán</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-rec-back" style="width:100%">← Quay lại nhập PIN</button>`;
+
+      body.querySelectorAll('[data-fmethod]').forEach((b) => {
+        b.onclick = () => {
+          forgotMethod = b.dataset.fmethod;
+          renderRoleModal();
+        };
+      });
+      $('btn-rec-back').onclick = () => {
+        roleModalMode = 'pin';
+        pinBuffer = '';
+        renderRoleModal();
+      };
+      $('btn-rec-submit').onclick = () => {
+        const res = Store.verifyAndResetOwnerPin({
+          method: forgotMethod,
+          input: $('rec-input-val').value,
+          newPin: $('rec-new-pin').value,
+          confirmPin: $('rec-confirm-pin').value
+        });
+        if (!res.ok) {
+          toast(res.error, 'warn');
+          return;
+        }
+        $('modal-role').classList.remove('open');
+        renderAll();
+        toast('👑 Đặt lại mã PIN Chủ quán thành công!', 'success');
+      };
     } else {
       $('role-modal-title').textContent = '🔒 Mở khóa Tài khoản Chủ quán';
       const maxLen = Math.max(4, String(state.settings.managerPin || '1234').length);
@@ -1177,7 +1247,8 @@
           <button type="button" class="pin-key" data-pk="0">0</button>
           <button type="button" class="pin-key action" data-pk="back">⌫</button>
         </div>
-        <button type="button" class="btn btn-primary" id="btn-submit-owner-pin" style="width:100%">👑 Xác nhận mở khóa Chủ quán</button>`;
+        <button type="button" class="btn btn-primary" id="btn-submit-owner-pin" style="width:100%">👑 Xác nhận mở khóa Chủ quán</button>
+        <button type="button" id="btn-open-forgot-pin" style="border:none;background:transparent;color:var(--primary);font-weight:700;font-size:13.5px;cursor:pointer;padding:6px">🔑 Quên mã PIN Chủ quán?</button>`;
 
       const tryLogin = () => {
         const res = Store.loginOwner(pinBuffer);
@@ -1207,6 +1278,10 @@
         };
       });
       $('btn-submit-owner-pin').onclick = tryLogin;
+      $('btn-open-forgot-pin').onclick = () => {
+        roleModalMode = 'forgot';
+        renderRoleModal();
+      };
     }
   }
 
@@ -1604,6 +1679,10 @@
       s.strictNoItemCancel = $('set-strict-cancel').value !== 'false';
       const parsedStaff = $('set-staff-list').value.split(',').map((x) => x.trim()).filter(Boolean);
       if (parsedStaff.length) state.staffList = parsedStaff;
+      if (!s.recovery) s.recovery = {};
+      s.recovery.question = $('set-rec-question').value.trim() || '4 số cuối CCCD hoặc SĐT riêng của chủ quán?';
+      s.recovery.answer = $('set-rec-answer').value.trim();
+      s.recovery.ownerEmail = $('set-rec-email').value.trim();
       s.vatPercent = Number($('set-vat').value) || 0;
       s.paperWidth = $('set-paper').value;
       s.printMode = $('set-print-mode').value;
@@ -1617,6 +1696,39 @@
       Store.saveState();
       renderAll();
       toast('Đã lưu cài đặt hệ thống!', 'success');
+    };
+
+    $('btn-copy-recovery').onclick = () => {
+      const code = (Store.getState().settings.recovery || {}).code || '';
+      if (navigator.clipboard && code) {
+        navigator.clipboard.writeText(code).then(() => toast(`Đã sao chép mã khôi phục: ${code}`, 'success')).catch(() => toast(`Mã khôi phục: ${code}`));
+      } else {
+        toast(`Mã khôi phục: ${code}`);
+      }
+    };
+    $('btn-print-recovery').onclick = () => {
+      const s = Store.getState().settings;
+      Printer.printRecoverySlip((s.recovery || {}).code || '', s);
+    };
+    $('btn-regen-recovery').onclick = () => {
+      if (!confirm('Tạo Mã Khôi Phục Khẩn Cấp mới? Mã cũ sẽ không còn hiệu lực.')) return;
+      const newCode = Store.regenerateRecoveryCode();
+      if (newCode) {
+        $('set-recovery-code').textContent = newCode;
+        toast(`Đã tạo mã mới: ${newCode} — Nhớ chụp lưu hoặc in cất ví!`, 'success');
+      }
+    };
+    $('btn-email-recovery').onclick = () => {
+      const s = Store.getState().settings;
+      const email = $('set-rec-email').value.trim();
+      if (!email) { toast('Nhập Email cá nhân của Chủ quán trước!', 'warn'); return; }
+      if (!s.recovery) s.recovery = {};
+      s.recovery.ownerEmail = email;
+      Store.saveState();
+      const code = s.recovery.code || '';
+      const subject = encodeURIComponent(`[BẢO MẬT] Mã Khôi Phục PIN Chủ Quán - ${s.storeName}`);
+      const body = encodeURIComponent(`Mã Khôi Phục Khẩn Cấp POS (${s.storeName}):\n\n${code}\n\nGiữ kín email này để đặt lại mã PIN Chủ quán bất cứ lúc nào khi quên (hoạt động 100% offline).`);
+      window.location.href = `mailto:${encodeURIComponent(email)}?subject=${subject}&body=${body}`;
     };
 
     $('btn-test-print').onclick = () => {

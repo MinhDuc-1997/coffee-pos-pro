@@ -316,6 +316,41 @@
                 <input id="set-staff-list" type="text" placeholder="VD: Nhân viên ca sáng, Nhân viên ca chiều, Bảo vệ" />
               </div>
             </div>
+
+            <!-- Emergency Owner PIN Recovery Box -->
+            <div style="margin-top:14px;padding:14px 16px;border-radius:14px;background:#FFFBEB;border:1.5px solid #FDE68A;display:flex;flex-direction:column;gap:12px">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+                <div>
+                  <div style="font-weight:800;color:#92400E;font-size:14px">🔑 Mã Khôi Phục Khẩn Cấp (dùng khi quên PIN Chủ quán)</div>
+                  <div style="font-size:12.5px;color:#B45309">Chụp lưu trên điện thoại cá nhân hoặc in phiếu cất ví. Không để nhân viên biết!</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <code id="set-recovery-code" style="font-size:18px;font-weight:900;letter-spacing:1.5px;background:#fff;padding:6px 12px;border-radius:10px;border:1.5px dashed #F59E0B;color:#92400E">CF-XXXX-XXXX</code>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-recovery">📋 Copy</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-print-recovery">🖨 In cất ví</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-regen-recovery">🔄 Đổi mã</button>
+                </div>
+              </div>
+
+              <div class="form-grid" style="margin-top:2px">
+                <div class="field">
+                  <label>Câu hỏi bảo mật dự phòng (tùy chọn)</label>
+                  <input id="set-rec-question" type="text" placeholder="VD: 4 số cuối CCCD chủ quán?" />
+                </div>
+                <div class="field">
+                  <label>Đáp án bí mật (để trống nếu chỉ dùng Mã khôi phục)</label>
+                  <input id="set-rec-answer" type="password" placeholder="Nhập đáp án bí mật" />
+                </div>
+                <div class="field">
+                  <label>Email cá nhân của Chủ quán (gửi lưu mã)</label>
+                  <div style="display:flex;gap:6px">
+                    <input id="set-rec-email" type="email" placeholder="chuquan@gmail.com" style="flex:1" />
+                    <button type="button" class="btn btn-secondary btn-sm" style="height:44px" id="btn-email-recovery">✉️ Gửi mã</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div style="margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--primary-soft);color:#1E3A8A;font-size:13px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
               <span><strong>Mẹo vận hành:</strong> Trước khi giao máy POS cho nhân viên đứng quầy, hãy bấm chuyển sang chế độ <b>👤 Nhân viên</b>.</span>
               <button class="btn btn-primary btn-sm" id="btn-quick-lock-staff">🔒 Giao máy cho Nhân viên ngay</button>
