@@ -9,6 +9,18 @@
   const Printer = window.PosPrinter;
   const QR = window.VietQR;
 
+  const QUICK_ITEM_NOTES = [
+    'Ít ngọt',
+    'Ngọt hơn',
+    'Ít sữa',
+    'Nhiều sữa',
+    'Đá riêng',
+    'Không ống hút',
+    'Ly giấy',
+    'Làm gấp',
+    'Bỏ túi riêng'
+  ];
+
   // Ephemeral UI State
   const ui = {
     view: 'pos', // pos | tables | orders | menu | reports | settings
@@ -377,7 +389,10 @@
             </div>
             ${modHtml || noteHtml || barStatusHtml ? `<div class="ci-mods">${barStatusHtml}${modHtml}${noteHtml}</div>` : ''}
             <div class="ci-bottom">
-              <span class="ci-unit">${Store.formatVnd(it.unitPrice)} / ly</span>
+              <div class="ci-left-meta">
+                <span class="ci-unit">${Store.formatVnd(it.unitPrice)} / ly</span>
+                <button type="button" class="ci-note-btn ${it.note ? 'has-note' : ''}" data-note="${idx}" title="Thêm hoặc sửa ghi chú cho món này">📝 ${it.note ? 'Sửa ghi chú' : 'Ghi chú'}</button>
+              </div>
               <div class="qty-stepper">
                 <button class="qty-btn ${!canDecrement ? 'locked' : (it.qty <= 1 ? 'del' : '')}" data-dec="${idx}" title="${canDecrement ? 'Giảm / Xóa món' : 'Chỉ Chủ quán mới được hủy hoặc giảm món'}">${!canDecrement ? '🔒' : (it.qty <= 1 ? '🗑' : '−')}</button>
                 <span class="qty-val">${it.qty}</span>
@@ -392,12 +407,15 @@
           const idx = Number(el.dataset.edit);
           const item = cart.items[idx];
           if (!Store.canModifyOrCancelItem(item)) {
-            toast('🔒 Chỉ tài khoản Chủ quán mới được sửa hoặc hủy món này!', 'warn');
+            toast('🔒 Chỉ tài khoản Chủ quán mới được sửa/hủy món. Bấm nút "📝 Ghi chú" để ghi chú thêm cho pha chế!', 'warn');
             return;
           }
           const prod = state.products.find((p) => p.id === item.productId);
           if (prod) openModifierModal(prod, idx, item);
         };
+      });
+      listEl.querySelectorAll('[data-note]').forEach((el) => {
+        el.onclick = () => openItemNoteModal(Number(el.dataset.note));
       });
       listEl.querySelectorAll('[data-inc]').forEach((el) => {
         el.onclick = () => {
@@ -535,7 +553,9 @@
         <div class="mod-group">
           <div class="mod-group-title">
             ${esc(g.name)}
-            ${g.required ? '<span class="mod-group-req">Chọn 1</span>' : '<span class="mod-group-req" style="background:#F1F5F9;color:#475569">Tùy chọn nhiều</span>'}
+            ${g.required
+              ? '<span class="mod-group-req">Chọn 1</span>'
+              : `<span class="mod-group-req" style="background:#F1F5F9;color:#475569">${g.type === 'single' ? 'Tùy chọn (bỏ qua = bình thường)' : 'Tùy chọn nhiều'}</span>`}
           </div>
           <div class="mod-options">
             ${g.options.map((opt) => {
@@ -550,9 +570,13 @@
         </div>`;
     }
 
+    const noteParts = (m.note || '').split(',').map((s) => s.trim()).filter(Boolean);
     bodyHtml += `
       <div class="field">
-        <label>Ghi chú cho pha chế</label>
+        <label>Ghi chú cho món này (chạm nhanh hoặc nhập tay)</label>
+        <div class="quick-note-chips" style="margin-bottom:6px">
+          ${QUICK_ITEM_NOTES.map((qn) => `<button type="button" class="quick-note-chip ${noteParts.includes(qn) ? 'active' : ''}" data-mod-qn="${esc(qn)}">${esc(qn)}</button>`).join('')}
+        </div>
         <input id="mod-note-input" type="text" placeholder="VD: Không ống hút, ít ngọt hơn nữa, để đá riêng..." value="${esc(m.note)}">
       </div>`;
 
@@ -566,13 +590,29 @@
         if (!g) return;
         const arr = m.selected[gid] || [];
         if (g.type === 'single') {
-          m.selected[gid] = [oid];
+          if (!g.required && arr.includes(oid)) {
+            m.selected[gid] = [];
+          } else {
+            m.selected[gid] = [oid];
+          }
         } else {
           const i = arr.indexOf(oid);
           if (i >= 0) arr.splice(i, 1);
           else arr.push(oid);
           m.selected[gid] = arr;
         }
+        renderModifierModal();
+      };
+    });
+
+    $('mod-modal-body').querySelectorAll('[data-mod-qn]').forEach((btn) => {
+      btn.onclick = () => {
+        const tag = btn.dataset.modQn;
+        const parts = (m.note || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const i = parts.indexOf(tag);
+        if (i >= 0) parts.splice(i, 1);
+        else parts.push(tag);
+        m.note = parts.join(', ');
         renderModifierModal();
       };
     });
@@ -612,6 +652,40 @@
     addItemToCart(m.product, modifiers, m.qty, m.note, m.editIndex);
     $('modal-modifier').classList.remove('open');
     ui.modModal = null;
+  }
+
+  // ==================== PER-ITEM NOTE MODAL (WORKS FOR ALL ITEMS & ROLES) ====================
+  let activeNoteItemIndex = -1;
+
+  function openItemNoteModal(idx) {
+    const cart = getCurrentCart();
+    const item = cart.items[idx];
+    if (!item) return;
+    activeNoteItemIndex = idx;
+    $('item-note-title').textContent = `📝 Ghi chú: ${item.name}`;
+    $('item-note-input').value = item.note || '';
+    renderItemNoteChips();
+    $('modal-item-note').classList.add('open');
+  }
+
+  function renderItemNoteChips() {
+    const curVal = $('item-note-input').value || '';
+    const parts = curVal.split(',').map((s) => s.trim()).filter(Boolean);
+    const box = $('item-note-chips');
+    box.innerHTML = QUICK_ITEM_NOTES.map((qn) =>
+      `<button type="button" class="quick-note-chip ${parts.includes(qn) ? 'active' : ''}" data-iqn="${esc(qn)}">${esc(qn)}</button>`
+    ).join('');
+    box.querySelectorAll('[data-iqn]').forEach((b) => {
+      b.onclick = () => {
+        const tag = b.dataset.iqn;
+        const arr = ($('item-note-input').value || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const i = arr.indexOf(tag);
+        if (i >= 0) arr.splice(i, 1);
+        else arr.push(tag);
+        $('item-note-input').value = arr.join(', ');
+        renderItemNoteChips();
+      };
+    });
   }
 
   // ==================== CHECKOUT MODAL (CASH + OFFLINE VIETQR) ====================
@@ -1565,6 +1639,26 @@
       if (ui.modModal) { ui.modModal.qty++; renderModifierModal(); }
     };
     $('mod-confirm-btn').onclick = confirmModifierModal;
+
+    // Per-item Note modal controls
+    $('item-note-input').oninput = renderItemNoteChips;
+    $('item-note-clear').onclick = () => {
+      $('item-note-input').value = '';
+      renderItemNoteChips();
+    };
+    $('item-note-save').onclick = () => {
+      const cart = getCurrentCart();
+      const item = cart.items[activeNoteItemIndex];
+      if (item) {
+        item.note = $('item-note-input').value.trim();
+        item.sig = makeSignature(item.productId, item.modifiers, item.note);
+        persistIfTable();
+        renderAll();
+        toast(item.note ? `Đã lưu ghi chú cho ${item.name}` : `Đã xóa ghi chú của ${item.name}`, 'success');
+      }
+      $('modal-item-note').classList.remove('open');
+      activeNoteItemIndex = -1;
+    };
 
     // Checkout modal controls
     document.querySelectorAll('.pay-method-btn').forEach((b) => {

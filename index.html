@@ -628,6 +628,30 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: GHI CHÚ RIÊNG CHO TỪNG MÓN ==================== -->
+  <div class="modal-backdrop" id="modal-item-note">
+    <div class="modal-box" style="max-width:460px">
+      <div class="modal-header">
+        <h3 class="modal-title" id="item-note-title">📝 Ghi chú món</h3>
+        <button class="modal-close" data-close-modal>✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>Chọn nhanh ghi chú hay dùng (chạm để thêm/bỏ)</label>
+          <div class="quick-note-chips" id="item-note-chips"></div>
+        </div>
+        <div class="field">
+          <label>Nội dung ghi chú cho pha chế / in trên bill</label>
+          <textarea id="item-note-input" placeholder="VD: Ít ngọt, nhiều sữa, đá riêng, không ống hút..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="item-note-clear">Xóa ghi chú</button>
+        <button class="btn btn-primary" id="item-note-save" style="flex:1">💾 Lưu ghi chú</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: CHUYỂN TÀI KHOẢN (CHỦ QUÁN / NHÂN VIÊN) ==================== -->
   <div class="modal-backdrop" id="modal-role">
     <div class="modal-box" style="max-width:440px">

@@ -25,9 +25,8 @@
       id: 'sugar',
       name: 'Mức đường',
       type: 'single',
-      required: true,
+      required: false,
       options: [
-        { id: 's_100', name: '100% Đường', shortLabel: '100Đ', price: 0, isDefault: true },
         { id: 's_70', name: '70% Đường', shortLabel: '70Đ', price: 0 },
         { id: 's_50', name: '50% Đường', shortLabel: '50Đ', price: 0 },
         { id: 's_30', name: '30% Đường', shortLabel: '30Đ', price: 0 },
@@ -38,9 +37,8 @@
       id: 'ice',
       name: 'Mức đá',
       type: 'single',
-      required: true,
+      required: false,
       options: [
-        { id: 'i_100', name: 'Đá thường', shortLabel: '100% đá', price: 0, isDefault: true },
         { id: 'i_50', name: 'Ít đá', shortLabel: 'Ít đá', price: 0 },
         { id: 'i_0', name: 'Không đá', shortLabel: '0 đá', price: 0 },
         { id: 'i_sep', name: 'Đá riêng', shortLabel: 'Đá riêng', price: 0 },
@@ -193,7 +191,7 @@
       if (!raw) return createInitialState();
       const parsed = JSON.parse(raw);
       const base = createInitialState();
-      return {
+      const merged = {
         ...base,
         ...parsed,
         session: { ...base.session, ...(parsed.session || {}) },
@@ -208,6 +206,31 @@
           vietqr: { ...base.settings.vietqr, ...((parsed.settings && parsed.settings.vietqr) || {}) }
         }
       };
+      // Auto-migrate modifierGroups: remove "100% Đường (100Đ)" and "Đá thường (100% đá)"
+      if (Array.isArray(merged.modifierGroups)) {
+        merged.modifierGroups = merged.modifierGroups.map((g) => {
+          if (g.id === 'sugar') {
+            return { ...g, required: false, options: (g.options || []).filter((o) => o.id !== 's_100') };
+          }
+          if (g.id === 'ice') {
+            return { ...g, required: false, options: (g.options || []).filter((o) => o.id !== 'i_100') };
+          }
+          return g;
+        });
+      }
+      // Clean legacy s_100/i_100 from any open table carts
+      if (merged.tableCarts) {
+        Object.values(merged.tableCarts).forEach((tc) => {
+          if (tc && Array.isArray(tc.items)) {
+            tc.items.forEach((it) => {
+              if (Array.isArray(it.modifiers)) {
+                it.modifiers = it.modifiers.filter((m) => m.id !== 's_100' && m.id !== 'i_100' && m.shortLabel !== '100Đ' && m.shortLabel !== '100% đá');
+              }
+            });
+          }
+        });
+      }
+      return merged;
     } catch (e) {
       return createInitialState();
     }
