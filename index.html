@@ -116,7 +116,7 @@
 
               <div class="cart-cta-stack">
                 <div class="cart-secondary-row">
-                  <button class="btn btn-warning btn-action-sub" id="btn-print-bar" disabled title="In phiếu báo món xuống quầy pha chế (chỉ in món mới gọi thêm)">🔔 In báo pha chế</button>
+                  <button class="btn btn-warning btn-action-sub" id="btn-print-bar" disabled title="In phiếu báo món xuống quầy pha chế (chỉ in món mới gọi thêm)">🔔 Báo pha chế</button>
                   <button class="btn btn-provisional btn-action-sub" id="btn-print-provisional" disabled title="In phiếu tạm tính có sẵn mã VietQR cho khách kiểm tra & thanh toán sau">🧾 In tạm tính</button>
                 </div>
                 <button class="btn btn-primary" id="btn-cart-pay" style="width:100%" disabled>💳 Thanh toán</button>
@@ -125,10 +125,13 @@
           </aside>
         </div>
 
-        <!-- Mobile Sticky Bottom Cart Pill -->
+        <!-- Mobile Sticky Bottom Order Bar (Báo pha chế + Mở giỏ/Thanh toán) -->
         <div class="mobile-cart-bar" id="mobile-cart-bar">
-          <span id="mobile-cart-count">🛒 0 món</span>
-          <span id="mobile-cart-total">0đ →</span>
+          <button type="button" class="mobile-bar-btn" id="mobile-btn-bar">🔔 Báo pha chế</button>
+          <button type="button" class="mobile-cart-open-btn" id="mobile-btn-cart">
+            <span id="mobile-cart-count">🛒 0 món</span>
+            <span id="mobile-cart-total">0đ →</span>
+          </button>
         </div>
       </section>
 
@@ -434,13 +437,16 @@
         <button class="modal-close" data-close-modal>✕</button>
       </div>
       <div class="modal-body" id="mod-modal-body"></div>
-      <div class="modal-footer">
-        <div class="qty-stepper">
-          <button class="qty-btn" id="mod-qty-minus">−</button>
-          <span class="qty-val" id="mod-qty-val">1</span>
-          <button class="qty-btn" id="mod-qty-plus">+</button>
+      <div class="modal-footer mod-footer-stack">
+        <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px">
+          <div class="qty-stepper">
+            <button class="qty-btn" id="mod-qty-minus">−</button>
+            <span class="qty-val" id="mod-qty-val">1</span>
+            <button class="qty-btn" id="mod-qty-plus">+</button>
+          </div>
+          <button class="btn btn-warning" id="mod-bar-btn" style="flex:1;height:46px;font-size:14px">🔔 Báo pha chế</button>
         </div>
-        <button class="btn btn-primary" id="mod-confirm-btn" style="flex:1">Thêm vào đơn</button>
+        <button class="btn btn-primary" id="mod-confirm-btn" style="width:100%">Thêm vào đơn</button>
       </div>
     </div>
   </div>

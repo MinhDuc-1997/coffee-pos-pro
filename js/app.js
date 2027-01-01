@@ -489,22 +489,26 @@
     payBtn.disabled = !hasItems;
 
     if (!hasItems) {
-      barBtn.innerHTML = '🔔 In báo pha chế';
+      barBtn.innerHTML = '🔔 Báo pha chế';
     } else if (unsentCups > 0 && cart.items.some((x) => (x.sentQty || 0) > 0)) {
-      barBtn.innerHTML = `🔔 Báo thêm (${unsentCups})`;
+      barBtn.innerHTML = `🔔 Báo pha chế (+${unsentCups})`;
     } else if (unsentCups === 0) {
       barBtn.innerHTML = '🔔 In lại pha chế';
     } else {
-      barBtn.innerHTML = `🔔 In báo pha chế (${unsentCups})`;
+      barBtn.innerHTML = `🔔 Báo pha chế (${unsentCups})`;
     }
 
     provBtn.innerHTML = cart.provisionalPrintedAt ? '🧾 In lại tạm tính' : '🧾 In tạm tính';
     payBtn.innerHTML = hasItems ? `💳 Thanh toán • ${Store.formatVnd(totals.total)}` : '💳 Thanh toán';
 
-    // Mobile sticky cart bar
+    // Mobile sticky order bar (Báo pha chế + Giỏ hàng)
     const mobileBar = $('mobile-cart-bar');
     if (mobileBar) {
       mobileBar.classList.toggle('has-items', hasItems && ui.view === 'pos' && !ui.mobileCartOpen);
+      const mobBarBtn = $('mobile-btn-bar');
+      if (mobBarBtn) {
+        mobBarBtn.textContent = unsentCups > 0 ? `🔔 Báo pha chế (${unsentCups})` : '🔔 In lại bar';
+      }
       $('mobile-cart-count').textContent = `🛒 ${totals.cupCount} món`;
       $('mobile-cart-total').textContent = `${Store.formatVnd(totals.total)} →`;
     }
@@ -634,7 +638,7 @@
     $('mod-confirm-btn').textContent = `${m.editIndex >= 0 ? 'Cập nhật' : 'Thêm vào đơn'} • ${Store.formatVnd(total)}`;
   }
 
-  function confirmModifierModal() {
+  function confirmModifierModal(alsoSendToBar) {
     const m = ui.modModal;
     if (!m) return;
     const groups = Store.getState().modifierGroups;
@@ -652,6 +656,56 @@
     addItemToCart(m.product, modifiers, m.qty, m.note, m.editIndex);
     $('modal-modifier').classList.remove('open');
     ui.modModal = null;
+    if (alsoSendToBar) {
+      sendOrderToBar();
+    }
+  }
+
+  function sendOrderToBar() {
+    const state = Store.getState();
+    const cart = getCurrentCart();
+    if (!cart.items.length) return;
+
+    const hadSentBefore = cart.items.some((it) => (it.sentQty || 0) > 0);
+    const unsentItems = [];
+    for (const it of cart.items) {
+      const diff = Math.max(0, it.qty - (it.sentQty || 0));
+      if (diff > 0) {
+        unsentItems.push({ ...it, qty: diff });
+      }
+    }
+
+    const itemsToPrint = unsentItems.length > 0 ? unsentItems : cart.items;
+    const isAddon = hadSentBefore && unsentItems.length > 0;
+    const isReprint = hadSentBefore && unsentItems.length === 0;
+    const cupCount = itemsToPrint.reduce((s, it) => s + it.qty, 0);
+
+    for (const it of cart.items) {
+      it.sentQty = it.qty;
+    }
+    persistIfTable();
+    renderAll();
+
+    const labelNo = ui.orderType === 'DINE_IN'
+      ? (getActiveTableName() || 'TẠI BÀN')
+      : (ui.orderType === 'DELIVERY' ? 'GIAO HÀNG' : 'MANG ĐI');
+
+    toast(
+      isAddon
+        ? `Đã báo pha chế thêm (${cupCount} ly mới)!`
+        : (isReprint ? `Đang in lại phiếu báo pha chế (${cupCount} ly)` : `Đã báo quầy pha chế (${cupCount} ly)!`),
+      'success'
+    );
+
+    Printer.printBarTicket({
+      displayNo: labelNo,
+      orderType: ui.orderType,
+      tableName: getActiveTableName(),
+      cashierName: state.settings.cashierName,
+      items: itemsToPrint,
+      cupCount,
+      createdAt: Date.now()
+    }, state.settings, { isAddon, isReprint });
   }
 
   // ==================== PER-ITEM NOTE MODAL (WORKS FOR ALL ITEMS & ROLES) ====================
@@ -1536,53 +1590,8 @@
       renderAll();
     };
 
-    // Prominent Pay-After Button 1: In Bill Báo Pha Chế (Bar)
-    $('btn-print-bar').onclick = () => {
-      const state = Store.getState();
-      const cart = getCurrentCart();
-      if (!cart.items.length) return;
-
-      const hadSentBefore = cart.items.some((it) => (it.sentQty || 0) > 0);
-      const unsentItems = [];
-      for (const it of cart.items) {
-        const diff = Math.max(0, it.qty - (it.sentQty || 0));
-        if (diff > 0) {
-          unsentItems.push({ ...it, qty: diff });
-        }
-      }
-
-      const itemsToPrint = unsentItems.length > 0 ? unsentItems : cart.items;
-      const isAddon = hadSentBefore && unsentItems.length > 0;
-      const isReprint = hadSentBefore && unsentItems.length === 0;
-      const cupCount = itemsToPrint.reduce((s, it) => s + it.qty, 0);
-
-      for (const it of cart.items) {
-        it.sentQty = it.qty;
-      }
-      persistIfTable();
-      renderAll();
-
-      const labelNo = ui.orderType === 'DINE_IN'
-        ? (getActiveTableName() || 'TẠI BÀN')
-        : (ui.orderType === 'DELIVERY' ? 'GIAO HÀNG' : 'MANG ĐI');
-
-      toast(
-        isAddon
-          ? `Đã in phiếu báo pha chế thêm (${cupCount} ly mới)!`
-          : (isReprint ? `Đang in lại phiếu báo pha chế (${cupCount} ly)` : `Đã in phiếu báo quầy pha chế (${cupCount} ly)!`),
-        'success'
-      );
-
-      Printer.printBarTicket({
-        displayNo: labelNo,
-        orderType: ui.orderType,
-        tableName: getActiveTableName(),
-        cashierName: state.settings.cashierName,
-        items: itemsToPrint,
-        cupCount,
-        createdAt: Date.now()
-      }, state.settings, { isAddon, isReprint });
-    };
+    // Prominent Pay-After Button 1: Báo Pha Chế (Bar)
+    $('btn-print-bar').onclick = sendOrderToBar;
 
     // Prominent Pay-After Button 2: In Phiếu Tạm Tính (with VietQR, marks table Chờ thanh toán)
     $('btn-print-provisional').onclick = () => {
@@ -1629,8 +1638,9 @@
       toast('Đã mở Màn hình phụ cho khách hàng');
     };
 
-    // Mobile cart drawer
-    $('mobile-cart-bar').onclick = () => {
+    // Mobile order bar: Báo pha chế directly OR open cart drawer
+    $('mobile-btn-bar').onclick = sendOrderToBar;
+    $('mobile-btn-cart').onclick = () => {
       ui.mobileCartOpen = true;
       $('pos-cart-pane').classList.add('mobile-open');
       renderCart();
@@ -1648,7 +1658,8 @@
     $('mod-qty-plus').onclick = () => {
       if (ui.modModal) { ui.modModal.qty++; renderModifierModal(); }
     };
-    $('mod-confirm-btn').onclick = confirmModifierModal;
+    $('mod-confirm-btn').onclick = () => confirmModifierModal(false);
+    $('mod-bar-btn').onclick = () => confirmModifierModal(true);
 
     // Per-item Note modal controls
     $('item-note-input').oninput = renderItemNoteChips;

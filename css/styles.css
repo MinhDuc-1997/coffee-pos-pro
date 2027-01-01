@@ -860,25 +860,54 @@ input, textarea, select, button {
 
 .btn-sm { height: 38px; font-size: 13px; padding: 0 12px; border-radius: 10px; }
 
-/* Mobile Sticky Bottom Cart Bar */
+/* Mobile Sticky Bottom Order Bar (Báo pha chế + Giỏ hàng) */
 .mobile-cart-bar {
   display: none;
   position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: 72px;
-  height: 56px;
+  left: 10px;
+  right: 10px;
+  bottom: 70px;
+  gap: 8px;
+  z-index: 30;
+}
+.mobile-bar-btn {
+  height: 54px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: none;
+  background: var(--warning);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(249, 115, 22, 0.35);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.mobile-cart-open-btn {
+  flex: 1;
+  height: 54px;
+  padding: 0 16px;
+  border-radius: 16px;
+  border: none;
   background: var(--primary);
   color: #fff;
-  border-radius: 16px;
-  padding: 0 18px;
+  font-weight: 800;
+  font-size: 14.5px;
+  box-shadow: 0 6px 18px rgba(11, 102, 255, 0.35);
+  cursor: pointer;
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  font-weight: 800;
-  font-size: 15px;
-  box-shadow: 0 8px 24px rgba(11, 102, 255, 0.35);
-  z-index: 30;
-  cursor: pointer;
+  gap: 8px;
+}
+.mod-footer-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 /* ==================== SUB-VIEWS (TABLES, ORDERS, MENU, REPORTS, SETTINGS) ==================== */
